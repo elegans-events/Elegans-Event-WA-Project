@@ -1,0 +1,29 @@
+{
+  "name": "elegans-events-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0",
+    "npm": ">=10.0.0"
+  },
+  "workspaces": [
+    "backend",
+    "packages/*"
+  ],
+  "scripts": {
+    "build:shared": "npm run build -w @elegans/shared",
+    "build": "npm run build:shared && npm run build -w @elegans/backend",
+    "dev:backend": "npm run build:shared && npm run dev -w @elegans/backend",
+    "typecheck": "npm run build:shared && npm run typecheck -w @elegans/backend",
+    "lint": "eslint packages/shared/src backend/src backend/tests",
+    "test": "npm run build:shared && npm run test -w @elegans/backend"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.1",
+    "eslint": "^9.39.1",
+    "globals": "^17.15.0",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.74.0"
+  }
+}
