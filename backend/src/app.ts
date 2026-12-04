@@ -6,13 +6,36 @@ import {
   createErrorHandler,
   zodToFieldErrors,
 } from "./lib/errors.js";
+import { InMemoryRateLimiter } from "./lib/rate-limit.js";
+import { createAdminSupabaseClient } from "./lib/supabase.js";
 import { createBodyLimitMiddleware } from "./middleware/body-limit.js";
+import {
+  InMemoryIdempotencyStore,
+  SupabaseIdempotencyStore,
+} from "./middleware/idempotency.js";
 import { createRequestIdMiddleware } from "./middleware/request-id.js";
 import { createSecurityHeadersMiddleware } from "./middleware/security-headers.js";
+import { createAuthRouter } from "./routes/auth.js";
 import { createHealthRouter } from "./routes/health.js";
 import type { AppBindings, AppDependencies } from "./types.js";
 
 export function createApp(deps: AppDependencies): OpenAPIHono<AppBindings> {
+  const adminSupabase =
+    deps.adminSupabase ?? createAdminSupabaseClient(deps.env);
+  const rateLimiter = deps.rateLimiter ?? new InMemoryRateLimiter();
+  const idempotencyStore =
+    deps.idempotencyStore ??
+    (deps.env.NODE_ENV === "test"
+      ? new InMemoryIdempotencyStore()
+      : new SupabaseIdempotencyStore(adminSupabase));
+
+  const resolvedDeps: AppDependencies = {
+    ...deps,
+    adminSupabase,
+    rateLimiter,
+    idempotencyStore,
+  };
+
   const app = new OpenAPIHono<AppBindings>({
     defaultHook: (result, c) => {
       if (!result.success) {
@@ -31,9 +54,9 @@ export function createApp(deps: AppDependencies): OpenAPIHono<AppBindings> {
     },
   });
 
-  const allowedOrigins = new Set(deps.env.FRONTEND_ORIGIN);
+  const allowedOrigins = new Set(resolvedDeps.env.FRONTEND_ORIGIN);
 
-  app.use("*", createRequestIdMiddleware(deps.logger));
+  app.use("*", createRequestIdMiddleware(resolvedDeps.logger));
   app.use("*", createSecurityHeadersMiddleware());
   app.use(
     "*",
@@ -54,6 +77,9 @@ export function createApp(deps: AppDependencies): OpenAPIHono<AppBindings> {
         "X-Request-Id",
         "X-Idempotency-Replayed",
         "Retry-After",
+        "X-RateLimit-Limit",
+        "X-RateLimit-Remaining",
+        "X-RateLimit-Reset",
       ],
       maxAge: 600,
     }),
@@ -61,7 +87,10 @@ export function createApp(deps: AppDependencies): OpenAPIHono<AppBindings> {
   app.use("*", createBodyLimitMiddleware());
 
   app.onError(
-    createErrorHandler(deps.logger, deps.env.NODE_ENV === "production"),
+    createErrorHandler(
+      resolvedDeps.logger,
+      resolvedDeps.env.NODE_ENV === "production",
+    ),
   );
 
   app.notFound((c) => {
@@ -76,9 +105,13 @@ export function createApp(deps: AppDependencies): OpenAPIHono<AppBindings> {
     );
   });
 
-  app.route("/", createHealthRouter(deps));
+  app.route("/", createHealthRouter(resolvedDeps));
+  app.route("/api/auth", createAuthRouter(resolvedDeps));
 
-  if (deps.env.NODE_ENV !== "production" || deps.env.ENABLE_OPENAPI_DOCS) {
+  if (
+    resolvedDeps.env.NODE_ENV !== "production" ||
+    resolvedDeps.env.ENABLE_OPENAPI_DOCS
+  ) {
     app.doc("/openapi.json", {
       openapi: "3.1.0",
       info: {

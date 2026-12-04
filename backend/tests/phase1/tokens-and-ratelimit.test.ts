@@ -1,0 +1,58 @@
+import { describe, expect, it } from "vitest";
+import { InMemoryRateLimiter } from "../../src/lib/rate-limit.js";
+import {
+  canonicalRequestHash,
+  generateInviteToken,
+  hashInviteToken,
+  timingSafeEqualHex,
+} from "../../src/lib/tokens.js";
+
+describe("Phase 1 Cryptographic Tokens & Rate Limiter", () => {
+  it("generates high-entropy URL-safe invite tokens and deterministic HMAC hashes", () => {
+    const t1 = generateInviteToken();
+    const t2 = generateInviteToken();
+    expect(t1).not.toBe(t2);
+    expect(t1.length).toBeGreaterThanOrEqual(40);
+
+    const secret = "12345678901234567890123456789012";
+    const h1 = hashInviteToken(t1, secret);
+    const h1Again = hashInviteToken(t1, secret);
+    const h2 = hashInviteToken(t2, secret);
+
+    expect(h1).toHaveLength(64);
+    expect(timingSafeEqualHex(h1, h1Again)).toBe(true);
+    expect(timingSafeEqualHex(h1, h2)).toBe(false);
+  });
+
+  it("produces canonical SHA-256 request hashes independent of JSON key ordering", () => {
+    const hashA = canonicalRequestHash({
+      amount: 2500,
+      meta: { note: "Deposit", method: "cash" },
+    });
+    const hashB = canonicalRequestHash({
+      meta: { method: "cash", note: "Deposit" },
+      amount: 2500,
+    });
+    const hashC = canonicalRequestHash({
+      amount: 3000,
+      meta: { note: "Deposit", method: "cash" },
+    });
+
+    expect(hashA).toBe(hashB);
+    expect(hashA).not.toBe(hashC);
+  });
+
+  it("enforces sliding-window rate limits and computes Retry-After accurately", async () => {
+    const limiter = new InMemoryRateLimiter();
+    const r1 = await limiter.consume("auth:ip1", 2, 60_000);
+    const r2 = await limiter.consume("auth:ip1", 2, 60_000);
+    const r3 = await limiter.consume("auth:ip1", 2, 60_000);
+
+    expect(r1.allowed).toBe(true);
+    expect(r1.remaining).toBe(1);
+    expect(r2.allowed).toBe(true);
+    expect(r2.remaining).toBe(0);
+    expect(r3.allowed).toBe(false);
+    expect(r3.retryAfterSeconds).toBeGreaterThanOrEqual(1);
+  });
+});

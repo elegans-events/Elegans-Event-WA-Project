@@ -4,6 +4,7 @@ import { getEnv } from "./env.js";
 import { createPooledDb } from "./lib/db.js";
 import { createLogger } from "./lib/logger.js";
 import { initSentry } from "./lib/sentry.js";
+import { createAdminSupabaseClient } from "./lib/supabase.js";
 
 const env = getEnv();
 const logger = createLogger(env.LOG_LEVEL, env.NODE_ENV);
@@ -11,7 +12,8 @@ const logger = createLogger(env.LOG_LEVEL, env.NODE_ENV);
 initSentry(env.SENTRY_DSN, env.NODE_ENV);
 
 const dbConnection = createPooledDb(env.DATABASE_URL);
-const app = createApp({ env, logger, dbConnection });
+const adminSupabase = createAdminSupabaseClient(env);
+const app = createApp({ env, logger, dbConnection, adminSupabase });
 
 const server = serve(
   {

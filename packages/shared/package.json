@@ -26,6 +26,10 @@
       "types": "./dist/schemas/common.d.ts",
       "default": "./dist/schemas/common.js"
     },
+    "./schemas/auth": {
+      "types": "./dist/schemas/auth.d.ts",
+      "default": "./dist/schemas/auth.js"
+    },
     "./types": {
       "types": "./dist/types/database.types.d.ts",
       "default": "./dist/types/database.types.js"
