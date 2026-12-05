@@ -3,4 +3,8 @@ export * from "./errors.js";
 export * from "./permissions.js";
 export * from "./schemas/common.js";
 export * from "./schemas/auth.js";
+export * from "./schemas/staff.js";
+export * from "./schemas/settings.js";
+export * from "./schemas/clients.js";
+export * from "./schemas/vendors.js";
 export * from "./types/database.types.js";

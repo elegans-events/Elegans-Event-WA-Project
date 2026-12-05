@@ -56,3 +56,17 @@ export function requirePermission(
     await next();
   };
 }
+
+export function forMethods(
+  methods: readonly string[],
+  middleware: MiddlewareHandler<AppBindings>,
+): MiddlewareHandler<AppBindings> {
+  const allowed = new Set(methods.map((m) => m.toUpperCase()));
+  return async (c, next) => {
+    if (allowed.has(c.req.method.toUpperCase())) {
+      return middleware(c, next);
+    }
+    await next();
+    return undefined;
+  };
+}

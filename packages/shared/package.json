@@ -30,6 +30,22 @@
       "types": "./dist/schemas/auth.d.ts",
       "default": "./dist/schemas/auth.js"
     },
+    "./schemas/staff": {
+      "types": "./dist/schemas/staff.d.ts",
+      "default": "./dist/schemas/staff.js"
+    },
+    "./schemas/settings": {
+      "types": "./dist/schemas/settings.d.ts",
+      "default": "./dist/schemas/settings.js"
+    },
+    "./schemas/clients": {
+      "types": "./dist/schemas/clients.d.ts",
+      "default": "./dist/schemas/clients.js"
+    },
+    "./schemas/vendors": {
+      "types": "./dist/schemas/vendors.d.ts",
+      "default": "./dist/schemas/vendors.js"
+    },
     "./types": {
       "types": "./dist/types/database.types.d.ts",
       "default": "./dist/types/database.types.js"

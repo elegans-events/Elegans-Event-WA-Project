@@ -16,7 +16,11 @@ import {
 import { createRequestIdMiddleware } from "./middleware/request-id.js";
 import { createSecurityHeadersMiddleware } from "./middleware/security-headers.js";
 import { createAuthRouter } from "./routes/auth.js";
+import { createClientsRouter } from "./routes/clients.js";
 import { createHealthRouter } from "./routes/health.js";
+import { createSettingsRouter } from "./routes/settings.js";
+import { createStaffRouter } from "./routes/staff.js";
+import { createVendorsRouter } from "./routes/vendors.js";
 import type { AppBindings, AppDependencies } from "./types.js";
 
 export function createApp(deps: AppDependencies): OpenAPIHono<AppBindings> {
@@ -107,6 +111,10 @@ export function createApp(deps: AppDependencies): OpenAPIHono<AppBindings> {
 
   app.route("/", createHealthRouter(resolvedDeps));
   app.route("/api/auth", createAuthRouter(resolvedDeps));
+  app.route("/api/staff", createStaffRouter(resolvedDeps));
+  app.route("/api/settings", createSettingsRouter(resolvedDeps));
+  app.route("/api/clients", createClientsRouter(resolvedDeps));
+  app.route("/api/vendors", createVendorsRouter(resolvedDeps));
 
   if (
     resolvedDeps.env.NODE_ENV !== "production" ||

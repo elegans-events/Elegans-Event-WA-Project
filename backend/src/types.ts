@@ -7,6 +7,7 @@ import type { Logger } from "pino";
 import type { AppEnv } from "./env.js";
 import type { DbConnection } from "./lib/db.js";
 import type { RateLimiterStore } from "./lib/rate-limit.js";
+import type { EmailSender } from "./lib/resend.js";
 import type { TypedSupabaseClient } from "./lib/supabase.js";
 
 export interface AuthenticatedStudioInfo {
@@ -102,6 +103,7 @@ export interface AppDependencies {
   dbConnection?: DbConnection;
   adminSupabase?: TypedSupabaseClient;
   authService?: AuthServiceAdapter;
+  emailSender?: EmailSender;
   rateLimiter?: RateLimiterStore;
   idempotencyStore?: IdempotencyStore;
   checkSupabaseHealth?: () => Promise<{
