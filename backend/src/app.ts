@@ -16,10 +16,15 @@ import {
 import { createRequestIdMiddleware } from "./middleware/request-id.js";
 import { createSecurityHeadersMiddleware } from "./middleware/security-headers.js";
 import { createAuthRouter } from "./routes/auth.js";
+import { createBookingsRouter } from "./routes/bookings.js";
 import { createClientsRouter } from "./routes/clients.js";
+import { createEnquiriesRouter } from "./routes/enquiries.js";
+import { createEventsRouter } from "./routes/events.js";
 import { createHealthRouter } from "./routes/health.js";
+import { createGalleryRouter, createPublicRouter } from "./routes/public.js";
 import { createSettingsRouter } from "./routes/settings.js";
 import { createStaffRouter } from "./routes/staff.js";
+import { createTasksRouter } from "./routes/tasks.js";
 import { createVendorsRouter } from "./routes/vendors.js";
 import type { AppBindings, AppDependencies } from "./types.js";
 
@@ -110,11 +115,17 @@ export function createApp(deps: AppDependencies): OpenAPIHono<AppBindings> {
   });
 
   app.route("/", createHealthRouter(resolvedDeps));
+  app.route("/api/public", createPublicRouter(resolvedDeps));
+  app.route("/api/gallery", createGalleryRouter(resolvedDeps));
   app.route("/api/auth", createAuthRouter(resolvedDeps));
   app.route("/api/staff", createStaffRouter(resolvedDeps));
   app.route("/api/settings", createSettingsRouter(resolvedDeps));
   app.route("/api/clients", createClientsRouter(resolvedDeps));
   app.route("/api/vendors", createVendorsRouter(resolvedDeps));
+  app.route("/api/enquiries", createEnquiriesRouter(resolvedDeps));
+  app.route("/api/bookings", createBookingsRouter(resolvedDeps));
+  app.route("/api/events", createEventsRouter(resolvedDeps));
+  app.route("/api/tasks", createTasksRouter(resolvedDeps));
 
   if (
     resolvedDeps.env.NODE_ENV !== "production" ||

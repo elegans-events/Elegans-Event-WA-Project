@@ -13,8 +13,47 @@ export interface StaffInviteEmailPayload {
   expiresAtIso: string;
 }
 
+export interface PublicEnquiryAckPayload {
+  to: string;
+  contactName: string;
+  enquiryCode: string;
+  eventType: string;
+  preferredEventDate: string | null;
+  studioName: string;
+  conciergeEmail: string;
+}
+
+export interface OwnerEnquiryAlertPayload {
+  to: string[];
+  enquiryCode: string;
+  contactName: string;
+  contactEmail: string;
+  contactPhone: string;
+  eventType: string;
+  preferredEventDate: string | null;
+  portalUrl: string;
+}
+
+export interface ShiftAssignmentEmailPayload {
+  to: string;
+  staffName: string;
+  eventCode: string;
+  eventTitle: string;
+  venue: string;
+  assignmentRole: string;
+  shiftStartIso: string;
+  shiftEndIso: string;
+}
+
 export interface EmailSender {
   sendStaffInviteEmail(payload: StaffInviteEmailPayload): Promise<void>;
+  sendPublicEnquiryAcknowledgement?(
+    payload: PublicEnquiryAckPayload,
+  ): Promise<void>;
+  sendOwnerNewEnquiryAlert?(payload: OwnerEnquiryAlertPayload): Promise<void>;
+  sendShiftAssignmentEmail?(
+    payload: ShiftAssignmentEmailPayload,
+  ): Promise<void>;
 }
 
 function escapeHtml(raw: string): string {
@@ -99,6 +138,177 @@ export function createResendEmailSender(
         logger.error(
           { err: error, to: maskEmail(payload.to) },
           "Failed to send staff invitation email via Resend",
+        );
+      }
+    },
+
+    async sendPublicEnquiryAcknowledgement(
+      payload: PublicEnquiryAckPayload,
+    ): Promise<void> {
+      if (!client) {
+        logger.info(
+          {
+            to: maskEmail(payload.to),
+            enquiryCode: payload.enquiryCode,
+          },
+          "RESEND_API_KEY not configured; skipping client enquiry acknowledgement email",
+        );
+        return;
+      }
+
+      const safeName = escapeHtml(payload.contactName);
+      const safeCode = escapeHtml(payload.enquiryCode);
+      const safeType = escapeHtml(payload.eventType);
+      const safeDate = escapeHtml(payload.preferredEventDate ?? "To be determined");
+      const safeStudio = escapeHtml(payload.studioName);
+      const safeConcierge = escapeHtml(payload.conciergeEmail);
+
+      const html = `
+        <div style="font-family: Georgia, serif; background:#FBF8F3; padding:32px; color:#181211;">
+          <div style="max-width:560px; margin:0 auto; background:#FFFFFF; border:1px solid #EDE6DF; border-radius:12px; overflow:hidden;">
+            <div style="background:#181211; color:#FBF8F3; padding:24px 32px;">
+              <div style="font-size:11px; letter-spacing:2px; color:#D4A392; text-transform:uppercase;">${safeStudio}</div>
+              <h1 style="margin:8px 0 0; font-size:22px; font-weight:600;">We received your event enquiry</h1>
+            </div>
+            <div style="padding:28px 32px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; line-height:1.6; color:#332A27;">
+              <p>Dear ${safeName},</p>
+              <p>Thank you for contacting <strong>${safeStudio}</strong>. Our concierge team has logged your <strong>${safeType}</strong> enquiry (${safeCode}) for <strong>${safeDate}</strong>.</p>
+              <p>A dedicated event producer will review your brief and follow up within 24 business hours. For urgent updates, reply to <a href="mailto:${safeConcierge}" style="color:#9B5A45;">${safeConcierge}</a>.</p>
+            </div>
+          </div>
+        </div>
+      `;
+
+      const text = [
+        `Dear ${payload.contactName},`,
+        `Thank you for contacting ${payload.studioName}. Your ${payload.eventType} enquiry (${payload.enquiryCode}) for ${payload.preferredEventDate ?? "To be determined"} has been received.`,
+        `For urgent enquiries, contact ${payload.conciergeEmail}.`,
+      ].join("\n\n");
+
+      const { error } = await client.emails.send({
+        from: env.RESEND_FROM_EMAIL,
+        to: payload.to,
+        subject: `Enquiry Received (${payload.enquiryCode}) — ${payload.studioName}`,
+        html,
+        text,
+      });
+
+      if (error) {
+        logger.error(
+          { err: error, to: maskEmail(payload.to), enquiryCode: payload.enquiryCode },
+          "Failed to send public enquiry acknowledgement email via Resend",
+        );
+      }
+    },
+
+    async sendOwnerNewEnquiryAlert(
+      payload: OwnerEnquiryAlertPayload,
+    ): Promise<void> {
+      if (payload.to.length === 0) return;
+
+      if (!client) {
+        logger.info(
+          {
+            recipientCount: payload.to.length,
+            enquiryCode: payload.enquiryCode,
+          },
+          "RESEND_API_KEY not configured; skipping owner enquiry alert email",
+        );
+        return;
+      }
+
+      const safeCode = escapeHtml(payload.enquiryCode);
+      const safeName = escapeHtml(payload.contactName);
+      const safeEmail = escapeHtml(payload.contactEmail);
+      const safePhone = escapeHtml(payload.contactPhone);
+      const safeType = escapeHtml(payload.eventType);
+      const safeDate = escapeHtml(payload.preferredEventDate ?? "TBD");
+      const safeUrl = escapeHtml(payload.portalUrl);
+
+      const html = `
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; padding:24px; color:#181211;">
+          <h2 style="margin:0 0 12px;">New Client Enquiry: ${safeCode}</h2>
+          <p style="margin:0 0 8px;"><strong>Client:</strong> ${safeName} (${safeEmail} / ${safePhone})</p>
+          <p style="margin:0 0 8px;"><strong>Event Type:</strong> ${safeType}</p>
+          <p style="margin:0 0 16px;"><strong>Preferred Date:</strong> ${safeDate}</p>
+          <a href="${safeUrl}" style="display:inline-block; background:#181211; color:#FBF8F3; text-decoration:none; padding:10px 18px; border-radius:6px; font-weight:600;">Open Enquiries Inbox</a>
+        </div>
+      `;
+
+      const text = [
+        `New Client Enquiry: ${payload.enquiryCode}`,
+        `Client: ${payload.contactName} (${payload.contactEmail} / ${payload.contactPhone})`,
+        `Event Type: ${payload.eventType}`,
+        `Preferred Date: ${payload.preferredEventDate ?? "TBD"}`,
+        `Open Enquiries Inbox: ${payload.portalUrl}`,
+      ].join("\n");
+
+      const { error } = await client.emails.send({
+        from: env.RESEND_FROM_EMAIL,
+        to: payload.to,
+        subject: `New Enquiry ${payload.enquiryCode} — ${payload.eventType}`,
+        html,
+        text,
+      });
+
+      if (error) {
+        logger.error(
+          { err: error, enquiryCode: payload.enquiryCode },
+          "Failed to send owner new enquiry alert via Resend",
+        );
+      }
+    },
+
+    async sendShiftAssignmentEmail(
+      payload: ShiftAssignmentEmailPayload,
+    ): Promise<void> {
+      if (!client) {
+        logger.info(
+          {
+            to: maskEmail(payload.to),
+            eventCode: payload.eventCode,
+          },
+          "RESEND_API_KEY not configured; skipping shift assignment email",
+        );
+        return;
+      }
+
+      const safeStaff = escapeHtml(payload.staffName);
+      const safeTitle = escapeHtml(payload.eventTitle);
+      const safeCode = escapeHtml(payload.eventCode);
+      const safeVenue = escapeHtml(payload.venue);
+      const safeRole = escapeHtml(payload.assignmentRole);
+      const safeStart = escapeHtml(payload.shiftStartIso);
+      const safeEnd = escapeHtml(payload.shiftEndIso);
+
+      const html = `
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; padding:24px; color:#181211;">
+          <h2 style="margin:0 0 12px;">Event Assignment: ${safeTitle} (${safeCode})</h2>
+          <p>Hello ${safeStaff}, you have been scheduled as <strong>${safeRole}</strong>.</p>
+          <p><strong>Venue:</strong> ${safeVenue}</p>
+          <p><strong>Shift Window:</strong> ${safeStart} — ${safeEnd}</p>
+        </div>
+      `;
+
+      const text = [
+        `Event Assignment: ${payload.eventTitle} (${payload.eventCode})`,
+        `Role: ${payload.assignmentRole}`,
+        `Venue: ${payload.venue}`,
+        `Shift Window: ${payload.shiftStartIso} - ${payload.shiftEndIso}`,
+      ].join("\n");
+
+      const { error } = await client.emails.send({
+        from: env.RESEND_FROM_EMAIL,
+        to: payload.to,
+        subject: `Event Shift Assigned: ${payload.eventTitle} (${payload.eventCode})`,
+        html,
+        text,
+      });
+
+      if (error) {
+        logger.error(
+          { err: error, to: maskEmail(payload.to), eventCode: payload.eventCode },
+          "Failed to send shift assignment email via Resend",
         );
       }
     },

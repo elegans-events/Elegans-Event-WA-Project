@@ -384,6 +384,59 @@ export interface Database {
       has_booking_access: { Args: { p_booking_id: string }; Returns: boolean };
       has_enquiry_access: { Args: { p_enquiry_id: string }; Returns: boolean };
       has_client_access: { Args: { p_client_id: string }; Returns: boolean };
+      convert_enquiry_to_booking: {
+        Args: {
+          p_enquiry_id: string;
+          p_actor_id: string;
+          p_title: string;
+          p_booking_package?: string | null;
+          p_event_date?: string | null;
+          p_start_time?: string | null;
+          p_end_time?: string | null;
+          p_venue?: string | null;
+          p_area?: string | null;
+          p_estimated_guests?: number | null;
+          p_currency?: CurrencyCode;
+          p_agreed_amount?: number;
+          p_payment_term?: string | null;
+          p_balance_due_date?: string | null;
+          p_assigned_coordinator_id?: string | null;
+          p_setup_details?: string | null;
+          p_notes?: string | null;
+        };
+        Returns: Json;
+      };
+      update_booking_status: {
+        Args: {
+          p_booking_id: string;
+          p_next_status: BookingLifecycleStatus;
+          p_note?: string | null;
+          p_actor_id?: string | null;
+        };
+        Returns: Json;
+      };
+      assign_staff_to_event: {
+        Args: {
+          p_event_id: string;
+          p_staff_id: string;
+          p_assignment_role?: string;
+          p_access_tier?: AssignmentAccessTier;
+          p_shift_start?: string | null;
+          p_shift_end?: string | null;
+          p_actor_id?: string | null;
+        };
+        Returns: Json;
+      };
+      create_event_with_links: {
+        Args: {
+          p_event: Json;
+          p_staff?: Json;
+          p_vendors?: Json;
+          p_tasks?: Json;
+          p_actor_id?: string | null;
+        };
+        Returns: Json;
+      };
     };
     Enums: {
       system_role_tier: SystemRoleTier;

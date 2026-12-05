@@ -46,6 +46,26 @@
       "types": "./dist/schemas/vendors.d.ts",
       "default": "./dist/schemas/vendors.js"
     },
+    "./schemas/public": {
+      "types": "./dist/schemas/public.d.ts",
+      "default": "./dist/schemas/public.js"
+    },
+    "./schemas/enquiries": {
+      "types": "./dist/schemas/enquiries.d.ts",
+      "default": "./dist/schemas/enquiries.js"
+    },
+    "./schemas/bookings": {
+      "types": "./dist/schemas/bookings.d.ts",
+      "default": "./dist/schemas/bookings.js"
+    },
+    "./schemas/events": {
+      "types": "./dist/schemas/events.d.ts",
+      "default": "./dist/schemas/events.js"
+    },
+    "./schemas/tasks": {
+      "types": "./dist/schemas/tasks.d.ts",
+      "default": "./dist/schemas/tasks.js"
+    },
     "./types": {
       "types": "./dist/types/database.types.d.ts",
       "default": "./dist/types/database.types.js"

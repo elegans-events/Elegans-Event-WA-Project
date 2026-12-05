@@ -79,13 +79,31 @@ export function translateDatabaseError(err: unknown): AppError | null {
         ...(pg.constraint ? { details: { constraint: pg.constraint } } : {}),
         cause: err,
       });
-    case "42501":
+    case "42501": {
+      const msg = pg.message ?? "";
+      if (msg.includes("ADMIN_AUTHORIZATION_REQUIRED")) {
+        return new AppError({
+          code: ERROR_CODES.ADMIN_AUTHORIZATION_REQUIRED,
+          status: 403,
+          message: "Administrator authorization is required for this action.",
+          cause: err,
+        });
+      }
+      if (msg.includes("ACCOUNT_INACTIVE")) {
+        return new AppError({
+          code: ERROR_CODES.ACCOUNT_INACTIVE,
+          status: 403,
+          message: "Your staff account is inactive.",
+          cause: err,
+        });
+      }
       return new AppError({
         code: ERROR_CODES.FORBIDDEN_SCOPE,
         status: 403,
         message: "You do not have permission to access or modify this record.",
         cause: err,
       });
+    }
     case "P0001": {
       const msg = pg.message ?? "Business rule constraint rejected the operation.";
       if (msg.includes("PAYMENT_EXCEEDS_BALANCE")) {
@@ -109,6 +127,50 @@ export function translateDatabaseError(err: unknown): AppError | null {
           code: ERROR_CODES.STAFF_SHIFT_OVERLAP,
           status: 409,
           message: "Staff member is already booked during this time window.",
+          cause: err,
+        });
+      }
+      if (msg.includes("ENQUIRY_ALREADY_CONVERTED")) {
+        return new AppError({
+          code: ERROR_CODES.STALE_RECORD,
+          status: 409,
+          message: "This enquiry has already been converted into a booking.",
+          cause: err,
+        });
+      }
+      if (
+        msg.includes("ENQUIRY_NOT_FOUND") ||
+        msg.includes("BOOKING_NOT_FOUND") ||
+        msg.includes("EVENT_NOT_FOUND")
+      ) {
+        return new AppError({
+          code: ERROR_CODES.RESOURCE_NOT_FOUND,
+          status: 404,
+          message: "The requested record was not found.",
+          cause: err,
+        });
+      }
+      if (msg.includes("INVALID_STATUS_TRANSITION")) {
+        return new AppError({
+          code: ERROR_CODES.INVALID_STATUS_TRANSITION,
+          status: 422,
+          message: msg,
+          cause: err,
+        });
+      }
+      if (msg.includes("STAFF_INACTIVE_OR_NOT_FOUND")) {
+        return new AppError({
+          code: ERROR_CODES.VALIDATION_ERROR,
+          status: 422,
+          message: "Selected staff member is inactive or unavailable for assignment.",
+          cause: err,
+        });
+      }
+      if (msg.includes("INVALID_SHIFT_WINDOW")) {
+        return new AppError({
+          code: ERROR_CODES.VALIDATION_ERROR,
+          status: 422,
+          message: "Shift end time must be after shift start time.",
           cause: err,
         });
       }
