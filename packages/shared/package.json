@@ -66,6 +66,26 @@
       "types": "./dist/schemas/tasks.d.ts",
       "default": "./dist/schemas/tasks.js"
     },
+    "./schemas/payments": {
+      "types": "./dist/schemas/payments.d.ts",
+      "default": "./dist/schemas/payments.js"
+    },
+    "./schemas/calendar": {
+      "types": "./dist/schemas/calendar.d.ts",
+      "default": "./dist/schemas/calendar.js"
+    },
+    "./schemas/dashboard": {
+      "types": "./dist/schemas/dashboard.d.ts",
+      "default": "./dist/schemas/dashboard.js"
+    },
+    "./schemas/notifications": {
+      "types": "./dist/schemas/notifications.d.ts",
+      "default": "./dist/schemas/notifications.js"
+    },
+    "./schemas/exports": {
+      "types": "./dist/schemas/exports.d.ts",
+      "default": "./dist/schemas/exports.js"
+    },
     "./types": {
       "types": "./dist/types/database.types.d.ts",
       "default": "./dist/types/database.types.js"

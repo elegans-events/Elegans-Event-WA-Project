@@ -122,6 +122,30 @@ export function translateDatabaseError(err: unknown): AppError | null {
           cause: err,
         });
       }
+      if (msg.includes("PAYMENT_CURRENCY_MISMATCH")) {
+        return new AppError({
+          code: ERROR_CODES.PAYMENT_CURRENCY_MISMATCH,
+          status: 422,
+          message: msg,
+          cause: err,
+        });
+      }
+      if (msg.includes("INVALID_PAYMENT_AMOUNT")) {
+        return new AppError({
+          code: ERROR_CODES.VALIDATION_ERROR,
+          status: 422,
+          message: "Payment amount must be greater than zero.",
+          cause: err,
+        });
+      }
+      if (msg.includes("EVENT_BOOKING_MISMATCH")) {
+        return new AppError({
+          code: ERROR_CODES.VALIDATION_ERROR,
+          status: 422,
+          message: "Linked event does not belong to the selected booking or client.",
+          cause: err,
+        });
+      }
       if (msg.includes("STAFF_SHIFT_OVERLAP")) {
         return new AppError({
           code: ERROR_CODES.STAFF_SHIFT_OVERLAP,

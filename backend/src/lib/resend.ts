@@ -45,6 +45,37 @@ export interface ShiftAssignmentEmailPayload {
   shiftEndIso: string;
 }
 
+export interface TaskDigestEmailItem {
+  taskCode: string;
+  title: string;
+  eventTitle: string;
+  dueAtIso: string;
+  urgency: "overdue" | "due_today" | "due_tomorrow";
+}
+
+export interface TaskDigestEmailPayload {
+  to: string;
+  staffName: string;
+  studioName: string;
+  timezone: string;
+  tasks: TaskDigestEmailItem[];
+  portalUrl: string;
+}
+
+export interface ShiftReminderEmailPayload {
+  to: string;
+  staffName: string;
+  studioName: string;
+  eventCode: string;
+  eventTitle: string;
+  venue: string;
+  assignmentRole: string;
+  shiftStartIso: string;
+  shiftEndIso: string;
+  teardownTimeIso: string | null;
+  portalUrl: string;
+}
+
 export interface EmailSender {
   sendStaffInviteEmail(payload: StaffInviteEmailPayload): Promise<void>;
   sendPublicEnquiryAcknowledgement?(
@@ -54,6 +85,8 @@ export interface EmailSender {
   sendShiftAssignmentEmail?(
     payload: ShiftAssignmentEmailPayload,
   ): Promise<void>;
+  sendTaskDigestEmail?(payload: TaskDigestEmailPayload): Promise<void>;
+  sendShiftReminderEmail?(payload: ShiftReminderEmailPayload): Promise<void>;
 }
 
 function escapeHtml(raw: string): string {
@@ -309,6 +342,133 @@ export function createResendEmailSender(
         logger.error(
           { err: error, to: maskEmail(payload.to), eventCode: payload.eventCode },
           "Failed to send shift assignment email via Resend",
+        );
+      }
+    },
+
+    async sendTaskDigestEmail(payload: TaskDigestEmailPayload): Promise<void> {
+      if (payload.tasks.length === 0) return;
+
+      if (!client) {
+        logger.info(
+          {
+            to: maskEmail(payload.to),
+            taskCount: payload.tasks.length,
+          },
+          "RESEND_API_KEY not configured; skipping daily task digest email",
+        );
+        return;
+      }
+
+      const safeStaff = escapeHtml(payload.staffName);
+      const safeStudio = escapeHtml(payload.studioName);
+      const safeUrl = escapeHtml(payload.portalUrl);
+
+      const rowsHtml = payload.tasks
+        .map((t) => {
+          const label =
+            t.urgency === "overdue"
+              ? "OVERDUE"
+              : t.urgency === "due_today"
+                ? "DUE TODAY"
+                : "DUE TOMORROW";
+          return `<li style="margin:6px 0;"><strong>[${label}] ${escapeHtml(t.taskCode)}</strong> — ${escapeHtml(t.title)} (${escapeHtml(t.eventTitle)}, due ${escapeHtml(t.dueAtIso)})</li>`;
+        })
+        .join("");
+
+      const html = `
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; padding:24px; color:#181211;">
+          <h2 style="margin:0 0 12px;">${safeStudio} — Daily Task Digest</h2>
+          <p>Hello ${safeStaff}, here are your upcoming and overdue event tasks (${escapeHtml(payload.timezone)}):</p>
+          <ul>${rowsHtml}</ul>
+          <p style="margin-top:16px;"><a href="${safeUrl}" style="display:inline-block; background:#181211; color:#FBF8F3; padding:10px 18px; text-decoration:none; border-radius:6px; font-weight:600;">Open My Tasks</a></p>
+        </div>
+      `;
+
+      const text = [
+        `${payload.studioName} — Daily Task Digest (${payload.timezone})`,
+        `Hello ${payload.staffName},`,
+        ...payload.tasks.map(
+          (t) =>
+            `- [${t.urgency.toUpperCase()}] ${t.taskCode}: ${t.title} (${t.eventTitle}) due ${t.dueAtIso}`,
+        ),
+        `Open My Tasks: ${payload.portalUrl}`,
+      ].join("\n");
+
+      const { error } = await client.emails.send({
+        from: env.RESEND_FROM_EMAIL,
+        to: payload.to,
+        subject: `Daily Task Reminder (${payload.tasks.length}) — ${payload.studioName}`,
+        html,
+        text,
+      });
+
+      if (error) {
+        logger.error(
+          { err: error, to: maskEmail(payload.to) },
+          "Failed to send daily task digest email via Resend",
+        );
+      }
+    },
+
+    async sendShiftReminderEmail(
+      payload: ShiftReminderEmailPayload,
+    ): Promise<void> {
+      if (!client) {
+        logger.info(
+          {
+            to: maskEmail(payload.to),
+            eventCode: payload.eventCode,
+          },
+          "RESEND_API_KEY not configured; skipping 24h shift reminder email",
+        );
+        return;
+      }
+
+      const safeStaff = escapeHtml(payload.staffName);
+      const safeStudio = escapeHtml(payload.studioName);
+      const safeTitle = escapeHtml(payload.eventTitle);
+      const safeCode = escapeHtml(payload.eventCode);
+      const safeVenue = escapeHtml(payload.venue);
+      const safeRole = escapeHtml(payload.assignmentRole);
+      const safeStart = escapeHtml(payload.shiftStartIso);
+      const safeEnd = escapeHtml(payload.shiftEndIso);
+      const safeTeardown = escapeHtml(payload.teardownTimeIso ?? "As scheduled");
+      const safeUrl = escapeHtml(payload.portalUrl);
+
+      const html = `
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; padding:24px; color:#181211;">
+          <h2 style="margin:0 0 12px;">24h Shift Briefing: ${safeTitle} (${safeCode})</h2>
+          <p>Hello ${safeStaff}, this is your 24-hour briefing from <strong>${safeStudio}</strong>.</p>
+          <p><strong>Role:</strong> ${safeRole}<br/>
+          <strong>Venue:</strong> ${safeVenue}<br/>
+          <strong>Shift Window:</strong> ${safeStart} — ${safeEnd}<br/>
+          <strong>Teardown:</strong> ${safeTeardown}</p>
+          <p style="margin-top:16px;"><a href="${safeUrl}" style="display:inline-block; background:#181211; color:#FBF8F3; padding:10px 18px; text-decoration:none; border-radius:6px; font-weight:600;">Open Event Workspace</a></p>
+        </div>
+      `;
+
+      const text = [
+        `24h Shift Briefing: ${payload.eventTitle} (${payload.eventCode})`,
+        `Role: ${payload.assignmentRole}`,
+        `Venue: ${payload.venue}`,
+        `Shift Window: ${payload.shiftStartIso} - ${payload.shiftEndIso}`,
+        `Teardown: ${payload.teardownTimeIso ?? "As scheduled"}`,
+        `Workspace: ${payload.portalUrl}`,
+      ].join("\n");
+
+      const { error } = await client.emails.send({
+        from: env.RESEND_FROM_EMAIL,
+        to: payload.to,
+        subject: `24h Shift Reminder: ${payload.eventTitle} (${payload.eventCode})`,
+        html,
+        text,
+      });
+
+      if (error) {
+        logger.error(
+          { err: error, to: maskEmail(payload.to), eventCode: payload.eventCode },
+          "Failed to send 24h shift reminder email via Resend",
         );
       }
     },

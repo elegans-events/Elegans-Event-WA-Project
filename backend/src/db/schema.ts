@@ -521,3 +521,21 @@ export const idempotencyKeys = pgTable("idempotency_keys", {
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+export const exportJobs = pgTable("export_jobs", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  exportCode: text("export_code").notNull().unique(),
+  requestedBy: uuid("requested_by")
+    .notNull()
+    .references(() => staffProfiles.id, { onDelete: "restrict" }),
+  module: text("module").notNull(),
+  format: text("format").notNull(),
+  filters: jsonb("filters").notNull().default({}),
+  status: text("status").notNull().default("queued"),
+  storagePath: text("storage_path"),
+  rowCount: integer("row_count"),
+  errorMessage: text("error_message"),
+  expiresAt: timestamp("expires_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});

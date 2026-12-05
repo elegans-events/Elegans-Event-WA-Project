@@ -357,6 +357,30 @@ export interface Database {
         expires_at: string;
         created_at: string;
       }>;
+      export_jobs: TableDef<{
+        id: string;
+        export_code: string;
+        requested_by: string;
+        module:
+          | "clients"
+          | "enquiries"
+          | "bookings"
+          | "payments"
+          | "events"
+          | "tasks"
+          | "staff_audit"
+          | "receipt"
+          | "event_summary";
+        format: "csv" | "html_pdf";
+        filters: Json;
+        status: "queued" | "processing" | "completed" | "failed";
+        storage_path: string | null;
+        row_count: number | null;
+        error_message: string | null;
+        expires_at: string | null;
+        created_at: string;
+        updated_at: string;
+      }>;
     };
     Views: {
       booking_financial_summary: {
@@ -433,6 +457,21 @@ export interface Database {
           p_staff?: Json;
           p_vendors?: Json;
           p_tasks?: Json;
+          p_actor_id?: string | null;
+        };
+        Returns: Json;
+      };
+      record_manual_payment: {
+        Args: {
+          p_booking_id: string;
+          p_event_id?: string | null;
+          p_payment_type?: PaymentType;
+          p_currency?: CurrencyCode;
+          p_amount?: number;
+          p_payment_date?: string;
+          p_payment_method?: PaymentMethod;
+          p_reference_number?: string | null;
+          p_notes?: string | null;
           p_actor_id?: string | null;
         };
         Returns: Json;
