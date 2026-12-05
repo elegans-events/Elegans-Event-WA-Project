@@ -17,6 +17,8 @@
     "dev:backend": "npm run build:shared && npm run dev -w @elegans/backend",
     "typecheck": "npm run build:shared && npm run typecheck -w @elegans/backend",
     "lint": "eslint packages/shared/src backend/src backend/tests",
+    "openapi:generate": "npm run build:shared && npm run openapi:generate -w @elegans/backend",
+    "openapi:check": "npm run build:shared && npm run openapi:check -w @elegans/backend",
     "test": "npm run build:shared && npm run test -w @elegans/backend"
   },
   "devDependencies": {
