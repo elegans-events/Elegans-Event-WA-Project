@@ -101,15 +101,14 @@ async function defaultCheckSupabase(deps: AppDependencies): Promise<{
   detail?: string;
 }> {
   const start = performance.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3000);
     const res = await fetch(`${deps.env.SUPABASE_URL}/auth/v1/health`, {
       method: "GET",
       headers: { apikey: deps.env.SUPABASE_ANON_KEY },
       signal: controller.signal,
     });
-    clearTimeout(timer);
     return {
       ok: res.ok,
       latencyMs: Math.round((performance.now() - start) * 100) / 100,
@@ -121,6 +120,8 @@ async function defaultCheckSupabase(deps: AppDependencies): Promise<{
       latencyMs: Math.round((performance.now() - start) * 100) / 100,
       detail: "Supabase reachability check failed",
     };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
