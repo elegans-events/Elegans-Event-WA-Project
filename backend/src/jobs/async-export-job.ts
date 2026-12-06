@@ -1,5 +1,6 @@
 import type { ExportModule } from "@elegans/shared";
 import { task } from "@trigger.dev/sdk/v3";
+import type { TypedSupabaseClient } from "../lib/supabase.js";
 import {
   createJobRuntimeDependencies,
   type JobRuntimeDependencies,
@@ -10,6 +11,120 @@ const ADMIN_ONLY_EXPORT_MODULES = new Set<ExportModule>([
   "staff_audit",
   "receipt",
 ]);
+
+export interface CoordinatorExportScope {
+  eventIds: string[];
+  bookingIds: string[];
+  enquiryIds: string[];
+  clientIds: string[];
+}
+
+export async function resolveCoordinatorExportScope(
+  adminSupabase: TypedSupabaseClient,
+  coordinatorId: string,
+): Promise<CoordinatorExportScope> {
+  const [
+    { data: assignRows },
+    { data: directBookings },
+    { data: directEnquiries },
+  ] = await Promise.all([
+    adminSupabase
+      .from("staff_assignments")
+      .select("event_id")
+      .eq("staff_id", coordinatorId)
+      .is("deleted_at", null),
+    adminSupabase
+      .from("bookings")
+      .select("id, client_id, status")
+      .eq("assigned_coordinator_id", coordinatorId)
+      .is("deleted_at", null),
+    adminSupabase
+      .from("enquiries")
+      .select("id, client_id, converted_booking_id")
+      .eq("assigned_coordinator_id", coordinatorId)
+      .is("deleted_at", null),
+  ]);
+
+  const activeDirectBookings = (directBookings ?? []).filter(
+    (b) => b.status !== "archived",
+  );
+  const eventIdSet = new Set((assignRows ?? []).map((r) => r.event_id));
+  const directBookingIds = activeDirectBookings.map((b) => b.id);
+
+  const { data: assignedEvents } =
+    eventIdSet.size > 0
+      ? await adminSupabase
+          .from("events")
+          .select("id, booking_id, client_id")
+          .in("id", [...eventIdSet])
+          .is("deleted_at", null)
+      : { data: [] };
+
+  const bookingIdSet = new Set<string>(directBookingIds);
+  for (const ev of assignedEvents ?? []) {
+    if (ev.booking_id) {
+      bookingIdSet.add(ev.booking_id);
+    }
+  }
+
+  const bookingIds = [...bookingIdSet];
+  const [{ data: linkedEvents }, { data: convertedEnquiries }] =
+    bookingIds.length > 0
+      ? await Promise.all([
+          adminSupabase
+            .from("events")
+            .select("id, client_id")
+            .in("booking_id", bookingIds)
+            .is("deleted_at", null),
+          adminSupabase
+            .from("enquiries")
+            .select("id, client_id")
+            .in("converted_booking_id", bookingIds)
+            .is("deleted_at", null),
+        ])
+      : [{ data: [] }, { data: [] }];
+
+  for (const ev of linkedEvents ?? []) {
+    eventIdSet.add(ev.id);
+  }
+
+  const enquiryIdSet = new Set<string>();
+  const clientIdSet = new Set<string>();
+
+  for (const b of activeDirectBookings) {
+    clientIdSet.add(b.client_id);
+  }
+  for (const ev of [...(assignedEvents ?? []), ...(linkedEvents ?? [])]) {
+    clientIdSet.add(ev.client_id);
+  }
+  for (const enq of [
+    ...(directEnquiries ?? []),
+    ...(convertedEnquiries ?? []),
+  ]) {
+    enquiryIdSet.add(enq.id);
+    if (enq.client_id) {
+      clientIdSet.add(enq.client_id);
+    }
+  }
+
+  return {
+    eventIds: [...eventIdSet],
+    bookingIds,
+    enquiryIds: [...enquiryIdSet],
+    clientIds: [...clientIdSet],
+  };
+}
+
+async function executeScopedQuery<T>(
+  scopedIds: string[] | null,
+  run: (ids: string[] | null) => PromiseLike<{ data: T[] | null }>,
+): Promise<T[]> {
+  if (scopedIds !== null && scopedIds.length === 0) {
+    return [];
+  }
+  const { data } = await run(scopedIds);
+  return data ?? [];
+}
 
 export function neutralizeCsvCell(raw: unknown): string {
   const str =
@@ -167,6 +282,11 @@ export async function runAsyncExportJob(params: {
       throw new Error("ADMIN_AUTHORIZATION_REQUIRED");
     }
 
+    const scope =
+      isAdmin || module === "tasks"
+        ? null
+        : await resolveCoordinatorExportScope(adminSupabase, requester.id);
+
     const filters =
       job.filters && typeof job.filters === "object" && !Array.isArray(job.filters)
         ? (job.filters as Record<string, unknown>)
@@ -183,12 +303,19 @@ export async function runAsyncExportJob(params: {
     let rowCount = 0;
 
     if (module === "clients") {
-      const { data: rows } = await adminSupabase
-        .from("clients")
-        .select("client_code, full_name, email, phone, area, is_vip, created_at")
-        .is("deleted_at", null)
-        .order("created_at", { ascending: false });
-      const dataRows = rows ?? [];
+      const dataRows = await executeScopedQuery(
+        scope ? scope.clientIds : null,
+        (ids) => {
+          let query = adminSupabase
+            .from("clients")
+            .select("client_code, full_name, email, phone, area, is_vip, created_at")
+            .is("deleted_at", null);
+          if (ids !== null) {
+            query = query.in("id", ids);
+          }
+          return query.order("created_at", { ascending: false });
+        },
+      );
       rowCount = dataRows.length;
       fileBody = buildCsvContent(
         ["Client Code", "Full Name", "Email", "Phone", "Area", "VIP", "Created At"],
@@ -203,12 +330,19 @@ export async function runAsyncExportJob(params: {
         ]),
       );
     } else if (module === "enquiries") {
-      const { data: rows } = await adminSupabase
-        .from("enquiries")
-        .select("enquiry_code, source, contact_name, contact_email, contact_phone, event_type, preferred_event_date, status, created_at")
-        .is("deleted_at", null)
-        .order("created_at", { ascending: false });
-      const dataRows = rows ?? [];
+      const dataRows = await executeScopedQuery(
+        scope ? scope.enquiryIds : null,
+        (ids) => {
+          let query = adminSupabase
+            .from("enquiries")
+            .select("enquiry_code, source, contact_name, contact_email, contact_phone, event_type, preferred_event_date, status, created_at")
+            .is("deleted_at", null);
+          if (ids !== null) {
+            query = query.in("id", ids);
+          }
+          return query.order("created_at", { ascending: false });
+        },
+      );
       rowCount = dataRows.length;
       fileBody = buildCsvContent(
         ["Code", "Source", "Name", "Email", "Phone", "Event Type", "Preferred Date", "Status", "Created At"],
@@ -225,12 +359,19 @@ export async function runAsyncExportJob(params: {
         ]),
       );
     } else if (module === "bookings") {
-      const { data: rows } = await adminSupabase
-        .from("bookings")
-        .select("booking_code, reference_id, title, event_type, event_date, venue, status, currency, agreed_amount, created_at")
-        .is("deleted_at", null)
-        .order("created_at", { ascending: false });
-      const dataRows = rows ?? [];
+      const dataRows = await executeScopedQuery(
+        scope ? scope.bookingIds : null,
+        (ids) => {
+          let query = adminSupabase
+            .from("bookings")
+            .select("booking_code, reference_id, title, event_type, event_date, venue, status, currency, agreed_amount, created_at")
+            .is("deleted_at", null);
+          if (ids !== null) {
+            query = query.neq("status", "archived").in("id", ids);
+          }
+          return query.order("created_at", { ascending: false });
+        },
+      );
       rowCount = dataRows.length;
       fileBody = buildCsvContent(
         ["Booking Code", "Reference ID", "Title", "Type", "Date", "Venue", "Status", "Currency", "Agreed Amount", "Created At"],
@@ -272,12 +413,19 @@ export async function runAsyncExportJob(params: {
         ]),
       );
     } else if (module === "events") {
-      const { data: rows } = await adminSupabase
-        .from("events")
-        .select("event_code, title, event_type, event_date, venue, guest_count, status")
-        .is("deleted_at", null)
-        .order("event_date", { ascending: true });
-      const dataRows = rows ?? [];
+      const dataRows = await executeScopedQuery(
+        scope ? scope.eventIds : null,
+        (ids) => {
+          let query = adminSupabase
+            .from("events")
+            .select("event_code, title, event_type, event_date, venue, guest_count, status")
+            .is("deleted_at", null);
+          if (ids !== null) {
+            query = query.in("id", ids);
+          }
+          return query.order("event_date", { ascending: true });
+        },
+      );
       rowCount = dataRows.length;
       fileBody = buildCsvContent(
         ["Event Code", "Title", "Type", "Event Date", "Venue", "Guest Count", "Status"],
@@ -364,6 +512,11 @@ export async function runAsyncExportJob(params: {
     } else if (module === "event_summary") {
       if (!recordId) {
         throw new Error("Event summary export requires filters.recordId.");
+      }
+      if (scope && !scope.eventIds.includes(recordId)) {
+        throw new Error(
+          "FORBIDDEN_SCOPE: Event is outside caller authorization scope.",
+        );
       }
       const { data: ev } = await adminSupabase
         .from("events")

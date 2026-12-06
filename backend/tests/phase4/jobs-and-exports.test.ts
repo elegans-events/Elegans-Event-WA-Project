@@ -10,6 +10,7 @@ import { parseEnv } from "../../src/env.js";
 import {
   buildCsvContent,
   neutralizeCsvCell,
+  runAsyncExportJob,
 } from "../../src/jobs/async-export-job.js";
 import { runDailyTaskReminders } from "../../src/jobs/daily-task-reminders.js";
 import { runUpcomingShiftReminders } from "../../src/jobs/upcoming-shift-reminders.js";
@@ -449,5 +450,547 @@ describe("Phase 4: Trigger.dev Jobs, Idempotency & Exports RBAC", () => {
       body: JSON.stringify({ format: "csv" }),
     });
     expect(adminExport.status).toBe(201);
+  });
+
+  function createExportMockDb(initial: {
+    staffProfiles?: Array<Record<string, unknown>>;
+    staffAssignments?: Array<Record<string, unknown>>;
+    clients?: Array<Record<string, unknown>>;
+    enquiries?: Array<Record<string, unknown>>;
+    bookings?: Array<Record<string, unknown>>;
+    events?: Array<Record<string, unknown>>;
+    tasks?: Array<Record<string, unknown>>;
+    payments?: Array<Record<string, unknown>>;
+    exportJobs?: Array<Record<string, unknown>>;
+  }) {
+    const tables: Record<string, Array<Record<string, unknown>>> = {
+      staff_profiles: [...(initial.staffProfiles ?? [])],
+      staff_assignments: [...(initial.staffAssignments ?? [])],
+      clients: [...(initial.clients ?? [])],
+      enquiries: [...(initial.enquiries ?? [])],
+      bookings: [...(initial.bookings ?? [])],
+      events: [...(initial.events ?? [])],
+      tasks: [...(initial.tasks ?? [])],
+      payments: [...(initial.payments ?? [])],
+      export_jobs: [...(initial.exportJobs ?? [])],
+      audit_logs: [],
+      notifications: [],
+    };
+    const uploads = new Map<string, string>();
+    let jobCounter = (tables.export_jobs?.length ?? 0) + 1;
+
+    const toSortKey = (v: unknown): string =>
+      typeof v === "string" || typeof v === "number" || typeof v === "boolean"
+        ? String(v)
+        : "";
+
+    const applyFilters = (
+      rows: Array<Record<string, unknown>>,
+      filters: Array<(row: Record<string, unknown>) => boolean>,
+    ) => rows.filter((r) => filters.every((fn) => fn(r)));
+
+    const client = {
+      from: (table: string) => {
+        const rows = tables[table] ?? [];
+
+        const makeSelectChain = (
+          filters: Array<(row: Record<string, unknown>) => boolean> = [],
+        ) => {
+          const run = () => Promise.resolve({ data: applyFilters(rows, filters), error: null });
+          const chain = {
+            eq: (col: string, val: unknown) =>
+              makeSelectChain([...filters, (r) => r[col] === val]),
+            neq: (col: string, val: unknown) =>
+              makeSelectChain([...filters, (r) => r[col] !== val]),
+            is: (col: string, val: unknown) =>
+              makeSelectChain([
+                ...filters,
+                (r) => (r[col] ?? null) === val,
+              ]),
+            in: (col: string, vals: unknown[]) => {
+              if (vals.length === 0) {
+                throw new Error(`Empty .in("${col}", []) is forbidden`);
+              }
+              return makeSelectChain([...filters, (r) => vals.includes(r[col])]);
+            },
+            gte: (col: string, val: string) =>
+              makeSelectChain([
+                ...filters,
+                (r) => toSortKey(r[col]) >= val,
+              ]),
+            lte: (col: string, val: string) =>
+              makeSelectChain([
+                ...filters,
+                (r) => toSortKey(r[col]) <= val,
+              ]),
+            order: (col: string, opts?: { ascending?: boolean }) => {
+              const asc = opts?.ascending ?? true;
+              const sorted = [...applyFilters(rows, filters)].sort((a, b) => {
+                const av = toSortKey(a[col]);
+                const bv = toSortKey(b[col]);
+                return asc ? av.localeCompare(bv) : bv.localeCompare(av);
+              });
+              return Promise.resolve({ data: sorted, error: null });
+            },
+            limit: () => run(),
+            maybeSingle: () => {
+              const matched = applyFilters(rows, filters);
+              return Promise.resolve({ data: matched[0] ?? null, error: null });
+            },
+            single: () => {
+              const matched = applyFilters(rows, filters);
+              return Promise.resolve({
+                data: matched[0] ?? null,
+                error: matched[0] ? null : { message: "Not found" },
+              });
+            },
+            then: (
+              onFulfilled?: (val: {
+                data: Array<Record<string, unknown>>;
+                error: null;
+              }) => unknown,
+              onRejected?: (err: unknown) => unknown,
+            ) => run().then(onFulfilled, onRejected),
+          };
+          return chain;
+        };
+
+        return {
+          select: () => makeSelectChain(),
+          insert: (payload: Record<string, unknown>) => {
+            const nowIso = "2026-12-06T22:00:00Z";
+            const created: Record<string, unknown> =
+              table === "export_jobs"
+                ? {
+                    id: `exp-gen-${jobCounter}`,
+                    export_code: `EXP-2026-${String(jobCounter++).padStart(4, "0")}`,
+                    storage_path: null,
+                    row_count: null,
+                    error_message: null,
+                    expires_at: null,
+                    created_at: nowIso,
+                    updated_at: nowIso,
+                    ...payload,
+                  }
+                : { id: `${table}-${rows.length + 1}`, created_at: nowIso, ...payload };
+            rows.push(created);
+            const result = Promise.resolve({ data: created, error: null });
+            return {
+              select: () => ({
+                single: () => result,
+              }),
+              then: (
+                onFulfilled?: (v: { data: Record<string, unknown>; error: null }) => unknown,
+                onRejected?: (e: unknown) => unknown,
+              ) => result.then(onFulfilled, onRejected),
+            };
+          },
+          update: (patch: Record<string, unknown>) => ({
+            eq: (col: string, val: unknown) => {
+              for (const r of rows) {
+                if (r[col] === val) {
+                  Object.assign(r, patch);
+                }
+              }
+              return Promise.resolve({ error: null });
+            },
+          }),
+        };
+      },
+      storage: {
+        from: () => ({
+          upload: (path: string, bytes: Uint8Array) => {
+            uploads.set(path, new TextDecoder().decode(bytes));
+            return Promise.resolve({ error: null });
+          },
+          createSignedUrl: (path: string) =>
+            Promise.resolve({
+              data: { signedUrl: `https://example.supabase.co/signed/${path}` },
+              error: null,
+            }),
+        }),
+      },
+    } as unknown as TypedSupabaseClient;
+
+    return { client, tables, uploads };
+  }
+
+  it("blocks coordinator event_summary export with FORBIDDEN_SCOPE outside assigned scope in both requestExport and runAsyncExportJob", async () => {
+    const coordId = "22222222-2222-4222-8222-222222222222";
+    const allowedEventId = "eeeeeeee-0000-4000-8000-000000000001";
+    const allowedLinkedEventId = "eeeeeeee-0000-4000-8000-000000000002";
+    const forbiddenEventId = "eeeeeeee-0000-4000-8000-000000000099";
+    const bookingId = "bbbbbbbb-0000-4000-8000-000000000001";
+    const clientId = "cccccccc-0000-4000-8000-000000000001";
+
+    const { client, tables, uploads } = createExportMockDb({
+      staffProfiles: [
+        {
+          id: coordId,
+          role_tier: "coordinator",
+          status: "active",
+          deleted_at: null,
+        },
+      ],
+      staffAssignments: [
+        {
+          id: "sa-1",
+          event_id: allowedEventId,
+          staff_id: coordId,
+          deleted_at: null,
+        },
+      ],
+      bookings: [
+        {
+          id: bookingId,
+          booking_code: "BK-2026-001",
+          reference_id: "ELG-001-2026",
+          client_id: clientId,
+          assigned_coordinator_id: coordId,
+          title: "Scoped Booking",
+          event_type: "Wedding",
+          event_date: "2027-03-01",
+          venue: "PC Karachi",
+          status: "confirmed",
+          currency: "USD",
+          agreed_amount: "12000.00",
+          created_at: "2026-12-01T00:00:00Z",
+          deleted_at: null,
+        },
+      ],
+      events: [
+        {
+          id: allowedEventId,
+          event_code: "EVT-2027-001",
+          booking_id: null,
+          client_id: clientId,
+          title: "Directly Assigned Event",
+          event_type: "Mehndi",
+          event_date: "2027-03-01",
+          start_time: "2027-03-01T18:00:00Z",
+          end_time: "2027-03-01T23:00:00Z",
+          venue: "Mohatta Palace",
+          guest_count: 250,
+          status: "confirmed",
+          description: null,
+          deleted_at: null,
+        },
+        {
+          id: allowedLinkedEventId,
+          event_code: "EVT-2027-002",
+          booking_id: bookingId,
+          client_id: clientId,
+          title: "Booking-Linked Event",
+          event_type: "Walima",
+          event_date: "2027-03-02",
+          start_time: "2027-03-02T19:00:00Z",
+          end_time: "2027-03-02T23:30:00Z",
+          venue: "PC Karachi",
+          guest_count: 350,
+          status: "confirmed",
+          description: null,
+          deleted_at: null,
+        },
+        {
+          id: forbiddenEventId,
+          event_code: "EVT-2027-099",
+          booking_id: null,
+          client_id: "cccccccc-0000-4000-8000-000000000099",
+          title: "Unassigned Secret Gala",
+          event_type: "Gala",
+          event_date: "2027-04-01",
+          start_time: "2027-04-01T18:00:00Z",
+          end_time: "2027-04-01T22:00:00Z",
+          venue: "Private Estate",
+          guest_count: 100,
+          status: "confirmed",
+          description: "Top secret",
+          deleted_at: null,
+        },
+      ],
+      exportJobs: [
+        {
+          id: "exp-forbidden",
+          export_code: "EXP-2026-0901",
+          requested_by: coordId,
+          module: "event_summary",
+          format: "html_pdf",
+          filters: { recordId: forbiddenEventId },
+          status: "queued",
+        },
+      ],
+    });
+
+    const logger = createLogger("silent", "test");
+    const coordActor = makeAuth({
+      userId: coordId,
+      roleTier: "coordinator",
+      permissions: [...DEFAULT_COORDINATOR_PERMISSIONS, PERMISSIONS.EXPORT_CREATE],
+    });
+    const service = createSupabaseExportsService({
+      env: TEST_ENV,
+      logger,
+      adminSupabase: client,
+    });
+
+    await expect(
+      service.requestExport({
+        module: "event_summary",
+        input: { format: "html_pdf", recordId: forbiddenEventId },
+        actor: coordActor,
+        requestMeta: { ip: "127.0.0.1", userAgent: "vitest", requestId: "req-1" },
+      }),
+    ).rejects.toMatchObject({
+      code: ERROR_CODES.FORBIDDEN_SCOPE,
+      status: 403,
+    });
+    expect(tables.export_jobs).toHaveLength(1);
+
+    const jobFail = await runAsyncExportJob({
+      exportJobId: "exp-forbidden",
+      deps: { adminSupabase: client, logger },
+    });
+    expect(jobFail.status).toBe("failed");
+    expect(jobFail.errorMessage).toContain("FORBIDDEN_SCOPE");
+
+    const allowedDirect = await service.requestExport({
+      module: "event_summary",
+      input: { format: "html_pdf", recordId: allowedEventId },
+      actor: coordActor,
+      requestMeta: { ip: "127.0.0.1", userAgent: "vitest", requestId: "req-2" },
+    });
+    expect(allowedDirect.status).toBe("completed");
+    expect(uploads.get(allowedDirect.storagePath!)).toContain("Directly Assigned Event");
+
+    const allowedLinked = await service.requestExport({
+      module: "event_summary",
+      input: { format: "html_pdf", recordId: allowedLinkedEventId },
+      actor: coordActor,
+      requestMeta: { ip: "127.0.0.1", userAgent: "vitest", requestId: "req-3" },
+    });
+    expect(allowedLinked.status).toBe("completed");
+    expect(uploads.get(allowedLinked.storagePath!)).toContain("Booking-Linked Event");
+  });
+
+  it("scopes coordinator bulk exports (clients, bookings, events, enquiries) to assigned records and excludes archived bookings", async () => {
+    const adminId = "11111111-1111-4111-8111-111111111111";
+    const coordId = "22222222-2222-4222-8222-222222222222";
+    const otherCoordId = "33333333-3333-4333-8333-333333333333";
+
+    const cEventId = "c0000000-0000-4000-8000-000000000001";
+    const cBookingId = "c0000000-0000-4000-8000-000000000002";
+    const cEnquiryId = "c0000000-0000-4000-8000-000000000003";
+    const cArchivedId = "c0000000-0000-4000-8000-000000000004";
+    const cOtherId = "c0000000-0000-4000-8000-000000000099";
+
+    const bDirectId = "b0000000-0000-4000-8000-000000000001";
+    const bFromEventId = "b0000000-0000-4000-8000-000000000002";
+    const bArchivedId = "b0000000-0000-4000-8000-000000000003";
+    const bOtherId = "b0000000-0000-4000-8000-000000000099";
+
+    const eAssignedId = "e0000000-0000-4000-8000-000000000001";
+    const eLinkedToDirectBookingId = "e0000000-0000-4000-8000-000000000002";
+    const eOtherId = "e0000000-0000-4000-8000-000000000099";
+
+    const enqDirectId = "d0000000-0000-4000-8000-000000000001";
+    const enqConvertedBookingId = "d0000000-0000-4000-8000-000000000002";
+    const enqOtherId = "d0000000-0000-4000-8000-000000000099";
+
+    const { client, uploads } = createExportMockDb({
+      staffProfiles: [
+        { id: adminId, role_tier: "admin", status: "active", deleted_at: null },
+        { id: coordId, role_tier: "coordinator", status: "active", deleted_at: null },
+      ],
+      staffAssignments: [
+        { id: "sa-1", event_id: eAssignedId, staff_id: coordId, deleted_at: null },
+        { id: "sa-other", event_id: eOtherId, staff_id: otherCoordId, deleted_at: null },
+      ],
+      clients: [
+        { id: cEventId, client_code: "CL-0001", full_name: "Scoped Event Client", email: "e@test.pk", phone: "111", area: "Clifton", is_vip: false, created_at: "2026-12-01T00:00:00Z", deleted_at: null },
+        { id: cBookingId, client_code: "CL-0002", full_name: "Scoped Booking Client", email: "b@test.pk", phone: "222", area: "DHA", is_vip: true, created_at: "2026-12-02T00:00:00Z", deleted_at: null },
+        { id: cEnquiryId, client_code: "CL-0003", full_name: "Scoped Enquiry Client", email: "q@test.pk", phone: "333", area: "Gulberg", is_vip: false, created_at: "2026-12-03T00:00:00Z", deleted_at: null },
+        { id: cArchivedId, client_code: "CL-0004", full_name: "Archived Only Client", email: "a@test.pk", phone: "444", area: "Clifton", is_vip: false, created_at: "2026-12-04T00:00:00Z", deleted_at: null },
+        { id: cOtherId, client_code: "CL-0099", full_name: "Unassigned Studio Client", email: "o@test.pk", phone: "999", area: "Secret", is_vip: true, created_at: "2026-12-05T00:00:00Z", deleted_at: null },
+      ],
+      bookings: [
+        { id: bDirectId, booking_code: "BK-2026-001", reference_id: "ELG-001", client_id: cBookingId, assigned_coordinator_id: coordId, title: "Direct Coord Booking", event_type: "Wedding", event_date: "2027-05-01", venue: "Venue A", status: "confirmed", currency: "USD", agreed_amount: "9000.00", created_at: "2026-12-01T00:00:00Z", deleted_at: null },
+        { id: bFromEventId, booking_code: "BK-2026-002", reference_id: "ELG-002", client_id: cEventId, assigned_coordinator_id: otherCoordId, title: "Booking Via Event Assignment", event_type: "Reception", event_date: "2027-05-02", venue: "Venue B", status: "in_progress", currency: "PKR", agreed_amount: "500000.00", created_at: "2026-12-02T00:00:00Z", deleted_at: null },
+        { id: bArchivedId, booking_code: "BK-2026-003", reference_id: "ELG-003", client_id: cArchivedId, assigned_coordinator_id: coordId, title: "Archived Coord Booking", event_type: "Gala", event_date: "2027-05-03", venue: "Venue C", status: "archived", currency: "USD", agreed_amount: "3000.00", created_at: "2026-12-03T00:00:00Z", deleted_at: null },
+        { id: bOtherId, booking_code: "BK-2026-099", reference_id: "ELG-099", client_id: cOtherId, assigned_coordinator_id: otherCoordId, title: "Unassigned Studio Booking", event_type: "Gala", event_date: "2027-05-04", venue: "Venue Z", status: "confirmed", currency: "USD", agreed_amount: "25000.00", created_at: "2026-12-04T00:00:00Z", deleted_at: null },
+      ],
+      events: [
+        { id: eAssignedId, event_code: "EVT-2026-001", booking_id: bFromEventId, client_id: cEventId, title: "Assigned Event", event_type: "Reception", event_date: "2027-05-02", venue: "Venue B", guest_count: 200, status: "confirmed", deleted_at: null },
+        { id: eLinkedToDirectBookingId, event_code: "EVT-2026-002", booking_id: bDirectId, client_id: cBookingId, title: "Event Linked To Direct Booking", event_type: "Wedding", event_date: "2027-05-01", venue: "Venue A", guest_count: 300, status: "in_planning", deleted_at: null },
+        { id: eOtherId, event_code: "EVT-2026-099", booking_id: bOtherId, client_id: cOtherId, title: "Unassigned Studio Event", event_type: "Gala", event_date: "2027-05-04", venue: "Venue Z", guest_count: 150, status: "confirmed", deleted_at: null },
+      ],
+      enquiries: [
+        { id: enqDirectId, enquiry_code: "ENQ-2026-001", source: "internal_portal", client_id: cEnquiryId, contact_name: "Direct Lead", contact_email: "lead1@test.pk", contact_phone: "333", event_type: "Nikkah", preferred_event_date: "2027-06-01", status: "proposal_sent", assigned_coordinator_id: coordId, converted_booking_id: null, created_at: "2026-12-01T00:00:00Z", deleted_at: null },
+        { id: enqConvertedBookingId, enquiry_code: "ENQ-2026-002", source: "public_web", client_id: cBookingId, contact_name: "Converted Lead", contact_email: "lead2@test.pk", contact_phone: "222", event_type: "Wedding", preferred_event_date: "2027-05-01", status: "confirmed", assigned_coordinator_id: otherCoordId, converted_booking_id: bDirectId, created_at: "2026-12-02T00:00:00Z", deleted_at: null },
+        { id: enqOtherId, enquiry_code: "ENQ-2026-099", source: "public_web", client_id: cOtherId, contact_name: "Unassigned Lead", contact_email: "lead99@test.pk", contact_phone: "999", event_type: "Gala", preferred_event_date: "2027-07-01", status: "new_enquiry", assigned_coordinator_id: otherCoordId, converted_booking_id: bOtherId, created_at: "2026-12-03T00:00:00Z", deleted_at: null },
+      ],
+      exportJobs: [
+        { id: "job-clients", export_code: "EXP-C", requested_by: coordId, module: "clients", format: "csv", filters: {}, status: "queued" },
+        { id: "job-bookings", export_code: "EXP-B", requested_by: coordId, module: "bookings", format: "csv", filters: {}, status: "queued" },
+        { id: "job-events", export_code: "EXP-E", requested_by: coordId, module: "events", format: "csv", filters: {}, status: "queued" },
+        { id: "job-enquiries", export_code: "EXP-Q", requested_by: coordId, module: "enquiries", format: "csv", filters: {}, status: "queued" },
+        { id: "job-admin-clients", export_code: "EXP-AC", requested_by: adminId, module: "clients", format: "csv", filters: {}, status: "queued" },
+      ],
+    });
+
+    const logger = createLogger("silent", "test");
+
+    const clientsRes = await runAsyncExportJob({
+      exportJobId: "job-clients",
+      deps: { adminSupabase: client, logger },
+    });
+    expect(clientsRes.status).toBe("completed");
+    expect(clientsRes.rowCount).toBe(3);
+    const clientsCsv = uploads.get(clientsRes.storagePath!) ?? "";
+    expect(clientsCsv).toContain("CL-0001");
+    expect(clientsCsv).toContain("CL-0002");
+    expect(clientsCsv).toContain("CL-0003");
+    expect(clientsCsv).not.toContain("CL-0004");
+    expect(clientsCsv).not.toContain("CL-0099");
+
+    const bookingsRes = await runAsyncExportJob({
+      exportJobId: "job-bookings",
+      deps: { adminSupabase: client, logger },
+    });
+    expect(bookingsRes.status).toBe("completed");
+    expect(bookingsRes.rowCount).toBe(2);
+    const bookingsCsv = uploads.get(bookingsRes.storagePath!) ?? "";
+    expect(bookingsCsv).toContain("BK-2026-001");
+    expect(bookingsCsv).toContain("BK-2026-002");
+    expect(bookingsCsv).toContain("REDACTED");
+    expect(bookingsCsv).not.toContain("9000.00");
+    expect(bookingsCsv).not.toContain("BK-2026-003");
+    expect(bookingsCsv).not.toContain("BK-2026-099");
+
+    const eventsRes = await runAsyncExportJob({
+      exportJobId: "job-events",
+      deps: { adminSupabase: client, logger },
+    });
+    expect(eventsRes.status).toBe("completed");
+    expect(eventsRes.rowCount).toBe(2);
+    const eventsCsv = uploads.get(eventsRes.storagePath!) ?? "";
+    expect(eventsCsv).toContain("EVT-2026-001");
+    expect(eventsCsv).toContain("EVT-2026-002");
+    expect(eventsCsv).not.toContain("EVT-2026-099");
+
+    const enquiriesRes = await runAsyncExportJob({
+      exportJobId: "job-enquiries",
+      deps: { adminSupabase: client, logger },
+    });
+    expect(enquiriesRes.status).toBe("completed");
+    expect(enquiriesRes.rowCount).toBe(2);
+    const enquiriesCsv = uploads.get(enquiriesRes.storagePath!) ?? "";
+    expect(enquiriesCsv).toContain("ENQ-2026-001");
+    expect(enquiriesCsv).toContain("ENQ-2026-002");
+    expect(enquiriesCsv).not.toContain("ENQ-2026-099");
+
+    const adminClientsRes = await runAsyncExportJob({
+      exportJobId: "job-admin-clients",
+      deps: { adminSupabase: client, logger },
+    });
+    expect(adminClientsRes.status).toBe("completed");
+    expect(adminClientsRes.rowCount).toBe(5);
+  });
+
+  it("returns empty header-only CSV cleanly without passing empty .in() when coordinator scope is empty", async () => {
+    const emptyCoordId = "44444444-4444-4444-8444-444444444444";
+    const otherCoordId = "33333333-3333-4333-8333-333333333333";
+
+    const { client, uploads } = createExportMockDb({
+      staffProfiles: [
+        { id: emptyCoordId, role_tier: "coordinator", status: "active", deleted_at: null },
+      ],
+      clients: [
+        { id: "c-1", client_code: "CL-0099", full_name: "Other Client", email: "o@test.pk", phone: "999", area: null, is_vip: false, created_at: "2026-12-01T00:00:00Z", deleted_at: null },
+      ],
+      bookings: [
+        { id: "b-1", booking_code: "BK-0099", reference_id: "ELG-099", client_id: "c-1", assigned_coordinator_id: otherCoordId, title: "Other", event_type: "Gala", event_date: "2027-05-01", venue: "Hall", status: "confirmed", currency: "USD", agreed_amount: "1000.00", created_at: "2026-12-01T00:00:00Z", deleted_at: null },
+      ],
+      events: [
+        { id: "e-1", event_code: "EVT-0099", booking_id: "b-1", client_id: "c-1", title: "Other Event", event_type: "Gala", event_date: "2027-05-01", venue: "Hall", guest_count: 50, status: "confirmed", deleted_at: null },
+      ],
+      enquiries: [
+        { id: "q-1", enquiry_code: "ENQ-0099", source: "public_web", client_id: "c-1", contact_name: "Other Lead", contact_email: "o@test.pk", contact_phone: "999", event_type: "Gala", preferred_event_date: null, status: "new_enquiry", assigned_coordinator_id: otherCoordId, converted_booking_id: null, created_at: "2026-12-01T00:00:00Z", deleted_at: null },
+      ],
+      exportJobs: [
+        { id: "empty-clients", export_code: "EXP-EC", requested_by: emptyCoordId, module: "clients", format: "csv", filters: {}, status: "queued" },
+        { id: "empty-bookings", export_code: "EXP-EB", requested_by: emptyCoordId, module: "bookings", format: "csv", filters: {}, status: "queued" },
+        { id: "empty-events", export_code: "EXP-EE", requested_by: emptyCoordId, module: "events", format: "csv", filters: {}, status: "queued" },
+        { id: "empty-enquiries", export_code: "EXP-EQ", requested_by: emptyCoordId, module: "enquiries", format: "csv", filters: {}, status: "queued" },
+      ],
+    });
+
+    const logger = createLogger("silent", "test");
+
+    for (const [jobId, expectedHeader] of [
+      ["empty-clients", "Client Code,Full Name,Email,Phone,Area,VIP,Created At\r\n"],
+      ["empty-bookings", "Booking Code,Reference ID,Title,Type,Date,Venue,Status,Currency,Agreed Amount,Created At\r\n"],
+      ["empty-events", "Event Code,Title,Type,Event Date,Venue,Guest Count,Status\r\n"],
+      ["empty-enquiries", "Code,Source,Name,Email,Phone,Event Type,Preferred Date,Status,Created At\r\n"],
+    ] as const) {
+      const res = await runAsyncExportJob({
+        exportJobId: jobId,
+        deps: { adminSupabase: client, logger },
+      });
+      expect(res.status).toBe("completed");
+      expect(res.rowCount).toBe(0);
+      expect(uploads.get(res.storagePath!)).toBe(expectedHeader);
+    }
+  });
+
+  it("keeps payments, staff_audit, and receipt strictly Admin-only in requestExport and runAsyncExportJob", async () => {
+    const coordId = "22222222-2222-4222-8222-222222222222";
+    const { client } = createExportMockDb({
+      staffProfiles: [
+        { id: coordId, role_tier: "coordinator", status: "active", deleted_at: null },
+      ],
+      exportJobs: [
+        { id: "adm-pay", export_code: "EXP-AP", requested_by: coordId, module: "payments", format: "csv", filters: {}, status: "queued" },
+        { id: "adm-audit", export_code: "EXP-AA", requested_by: coordId, module: "staff_audit", format: "csv", filters: {}, status: "queued" },
+        { id: "adm-receipt", export_code: "EXP-AR", requested_by: coordId, module: "receipt", format: "html_pdf", filters: { recordId: "pay-1" }, status: "queued" },
+      ],
+    });
+    const logger = createLogger("silent", "test");
+    const coordActor = makeAuth({
+      userId: coordId,
+      roleTier: "coordinator",
+      permissions: [...DEFAULT_COORDINATOR_PERMISSIONS, PERMISSIONS.EXPORT_CREATE],
+    });
+    const service = createSupabaseExportsService({
+      env: TEST_ENV,
+      logger,
+      adminSupabase: client,
+    });
+
+    for (const [module, recordId] of [
+      ["payments", undefined],
+      ["staff_audit", undefined],
+      ["receipt", "99999999-9999-4999-8999-999999999999"],
+    ] as const) {
+      await expect(
+        service.requestExport({
+          module,
+          input: recordId ? { format: "html_pdf", recordId } : { format: "csv" },
+          actor: coordActor,
+          requestMeta: { ip: "127.0.0.1", userAgent: "vitest", requestId: `r-${module}` },
+        }),
+      ).rejects.toMatchObject({
+        code: ERROR_CODES.ADMIN_AUTHORIZATION_REQUIRED,
+        status: 403,
+      });
+    }
+
+    for (const jobId of ["adm-pay", "adm-audit", "adm-receipt"]) {
+      const res = await runAsyncExportJob({
+        exportJobId: jobId,
+        deps: { adminSupabase: client, logger },
+      });
+      expect(res.status).toBe("failed");
+      expect(res.errorMessage).toContain("ADMIN_AUTHORIZATION_REQUIRED");
+    }
   });
 });

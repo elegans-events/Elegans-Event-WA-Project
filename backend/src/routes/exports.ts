@@ -16,7 +16,10 @@ import {
 } from "@elegans/shared";
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { tasks as triggerTasks } from "@trigger.dev/sdk/v3";
-import { runAsyncExportJob } from "../jobs/async-export-job.js";
+import {
+  resolveCoordinatorExportScope,
+  runAsyncExportJob,
+} from "../jobs/async-export-job.js";
 import { writeAuditLog } from "../lib/audit.js";
 import { AppError } from "../lib/errors.js";
 import { buildPaginationMeta, slicePage } from "../lib/pagination.js";
@@ -112,6 +115,21 @@ export function createSupabaseExportsService(
           : input.format;
 
       const admin = requireAdminClient();
+
+      if (
+        module === "event_summary" &&
+        !isRoleAdmin(actor.roleTier) &&
+        input.recordId
+      ) {
+        const scope = await resolveCoordinatorExportScope(admin, actor.userId);
+        if (!scope.eventIds.includes(input.recordId)) {
+          throw new AppError({
+            code: ERROR_CODES.FORBIDDEN_SCOPE,
+            status: 403,
+            message: "You do not have access to export this event.",
+          });
+        }
+      }
 
       const { data: created, error } = await admin
         .from("export_jobs")
