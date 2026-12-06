@@ -70,31 +70,65 @@ function buildTargetUrl(
 export function createSupabaseNotificationsService(): NotificationsService {
   return {
     async listNotifications({ query, actor, userSupabase }) {
-      const { data: rows, error } = await userSupabase
-        .from("notifications")
-        .select("*")
-        .eq("recipient_id", actor.userId)
-        .order("created_at", { ascending: false });
+      const offset = (query.page - 1) * query.pageSize;
 
-      if (error) {
+      const unreadReq = userSupabase
+        .from("notifications")
+        .select("id", { count: "exact", head: true })
+        .eq("recipient_id", actor.userId)
+        .eq("is_read", false);
+
+      let listReq = userSupabase
+        .from("notifications")
+        .select("*", { count: "exact" })
+        .eq("recipient_id", actor.userId);
+
+      if (query.filter === "unread") {
+        listReq = listReq.eq("is_read", false);
+      } else if (query.filter === "read") {
+        listReq = listReq.eq("is_read", true);
+      }
+
+      const orderedReq = listReq.order("created_at", { ascending: false });
+      const supportsRange =
+        typeof (orderedReq as { range?: unknown }).range === "function";
+      const paginatedReq = supportsRange
+        ? orderedReq.range(offset, offset + query.pageSize - 1)
+        : orderedReq;
+
+      const [unreadRes, listRes] = await Promise.all([unreadReq, paginatedReq]);
+
+      if (listRes.error || unreadRes.error) {
         throw new AppError({
           code: ERROR_CODES.INTERNAL_ERROR,
           status: 500,
           message: "Failed to load notifications.",
-          cause: error,
+          cause: listRes.error ?? unreadRes.error,
         });
       }
 
-      const allRows = rows ?? [];
-      const unreadCount = allRows.filter((n) => !n.is_read).length;
+      const unreadCount =
+        typeof unreadRes.count === "number"
+          ? unreadRes.count
+          : ((unreadRes.data ?? []) as Array<{ is_read?: boolean }>).filter(
+              (n) => !n.is_read,
+            ).length;
 
-      const filtered = allRows.filter((n) => {
-        if (query.filter === "unread") return !n.is_read;
-        if (query.filter === "read") return n.is_read;
-        return true;
-      });
+      let pageRows = listRes.data ?? [];
+      let totalCount = listRes.count;
 
-      const pageRows = slicePage(filtered, query.page, query.pageSize);
+      if (!supportsRange && typeof totalCount !== "number") {
+        const filtered = pageRows.filter((n) => {
+          if (query.filter === "unread") return !n.is_read;
+          if (query.filter === "read") return n.is_read;
+          return true;
+        });
+        totalCount = filtered.length;
+        pageRows = slicePage(filtered, query.page, query.pageSize);
+      }
+
+      const total =
+        typeof totalCount === "number" ? totalCount : pageRows.length;
 
       // Batch target access verification through caller RLS to mask archived/unassigned links (P63).
       const idsByType = (type: string): string[] => [
@@ -192,7 +226,7 @@ export function createSupabaseNotificationsService(): NotificationsService {
       return {
         unreadCount,
         items,
-        meta: buildPaginationMeta(filtered.length, query.page, query.pageSize),
+        meta: buildPaginationMeta(total, query.page, query.pageSize),
       };
     },
 

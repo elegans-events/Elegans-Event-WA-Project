@@ -1,4 +1,4 @@
-import * as Sentry from "@sentry/node";
+import type * as SentryNamespace from "@sentry/node";
 
 const SENSITIVE_HEADER_KEYS = new Set([
   "authorization",
@@ -33,49 +33,58 @@ function scrubRecord(obj: Record<string, unknown>): Record<string, unknown> {
   return clean;
 }
 
-let sentryInitialized = false;
+let sentryClient: typeof SentryNamespace | null = null;
+let sentryInitializing = false;
 
 export function initSentry(dsn: string | undefined, environment: string): void {
-  if (!dsn || sentryInitialized) return;
-  Sentry.init({
-    dsn,
-    environment,
-    tracesSampleRate: environment === "production" ? 0.1 : 1.0,
-    sendDefaultPii: false,
-    beforeSend(event) {
-      if (event.request?.headers) {
-        for (const key of Object.keys(event.request.headers)) {
-          if (SENSITIVE_HEADER_KEYS.has(key.toLowerCase())) {
-            event.request.headers[key] = "[REDACTED]";
+  if (!dsn || sentryClient || sentryInitializing) return;
+  sentryInitializing = true;
+
+  void import("@sentry/node")
+    .then((Sentry) => {
+      Sentry.init({
+        dsn,
+        environment,
+        tracesSampleRate: environment === "production" ? 0.1 : 1.0,
+        sendDefaultPii: false,
+        beforeSend(event) {
+          if (event.request?.headers) {
+            for (const key of Object.keys(event.request.headers)) {
+              if (SENSITIVE_HEADER_KEYS.has(key.toLowerCase())) {
+                event.request.headers[key] = "[REDACTED]";
+              }
+            }
           }
-        }
-      }
-      if (
-        event.request?.data &&
-        typeof event.request.data === "object" &&
-        !Array.isArray(event.request.data)
-      ) {
-        event.request.data = scrubRecord(
-          event.request.data as Record<string, unknown>,
-        );
-      }
-      return event;
-    },
-  });
-  sentryInitialized = true;
+          if (
+            event.request?.data &&
+            typeof event.request.data === "object" &&
+            !Array.isArray(event.request.data)
+          ) {
+            event.request.data = scrubRecord(
+              event.request.data as Record<string, unknown>,
+            );
+          }
+          return event;
+        },
+      });
+      sentryClient = Sentry;
+    })
+    .catch(() => {
+      sentryInitializing = false;
+    });
 }
 
 export function captureUnexpectedException(
   err: unknown,
   context: { requestId: string; path: string; method: string; userId?: string },
 ): void {
-  if (!sentryInitialized) return;
-  Sentry.withScope((scope) => {
+  if (!sentryClient) return;
+  sentryClient.withScope((scope) => {
     scope.setTag("requestId", context.requestId);
     scope.setTag("route", `${context.method} ${context.path}`);
     if (context.userId) {
       scope.setUser({ id: context.userId });
     }
-    Sentry.captureException(err);
+    sentryClient?.captureException(err);
   });
 }

@@ -17,4 +17,5 @@ export * from "./schemas/calendar.js";
 export * from "./schemas/dashboard.js";
 export * from "./schemas/notifications.js";
 export * from "./schemas/exports.js";
+export * from "./schemas/audit.js";
 export * from "./types/database.types.js";

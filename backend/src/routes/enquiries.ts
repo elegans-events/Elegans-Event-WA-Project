@@ -1,4 +1,5 @@
 import {
+  ActionSuccessResponseSchema,
   ADMIN_BOOKING_TRANSITIONS,
   COORDINATOR_PERMITTED_BOOKING_TRANSITIONS,
   ConvertEnquiryToBookingRequestSchema,
@@ -32,6 +33,7 @@ import {
 } from "../middleware/idempotency.js";
 import {
   forMethods,
+  requireAdmin,
   requirePermission,
 } from "../middleware/rbac.js";
 import type { AppBindings, AppDependencies, AuthContext } from "../types.js";
@@ -73,6 +75,11 @@ export interface EnquiriesService {
     actor: AuthContext;
     requestMeta: RequestMeta;
   }): Promise<ConvertEnquiryResponse>;
+  softDeleteEnquiry(params: {
+    id: string;
+    actor: AuthContext;
+    requestMeta: RequestMeta;
+  }): Promise<void>;
 }
 
 const RESTRICTED_COORDINATOR_STATUSES = new Set<BookingLifecycleStatus>([
@@ -517,6 +524,69 @@ export function createSupabaseEnquiriesService(
         clientId: payload.clientId,
       };
     },
+
+    async softDeleteEnquiry({ id, actor, requestMeta }) {
+      const admin = requireAdminClient();
+
+      const { data: existing, error: fetchErr } = await admin
+        .from("enquiries")
+        .select("id, enquiry_code, converted_booking_id")
+        .eq("id", id)
+        .is("deleted_at", null)
+        .maybeSingle();
+
+      if (fetchErr) {
+        throw new AppError({
+          code: ERROR_CODES.INTERNAL_ERROR,
+          status: 500,
+          message: "Failed to verify enquiry before archiving.",
+          cause: fetchErr,
+        });
+      }
+
+      if (!existing) {
+        throw new AppError({
+          code: ERROR_CODES.RESOURCE_NOT_FOUND,
+          status: 404,
+          message: "Enquiry was not found.",
+        });
+      }
+
+      if (existing.converted_booking_id !== null) {
+        throw new AppError({
+          code: ERROR_CODES.INVALID_STATUS_TRANSITION,
+          status: 409,
+          message:
+            "Cannot delete an enquiry that has already been converted to a booking.",
+        });
+      }
+
+      const { error: delErr } = await admin
+        .from("enquiries")
+        .update({ deleted_at: new Date().toISOString() })
+        .eq("id", id)
+        .is("deleted_at", null);
+
+      if (delErr) {
+        throw new AppError({
+          code: ERROR_CODES.INTERNAL_ERROR,
+          status: 500,
+          message: "Failed to archive enquiry.",
+          cause: delErr,
+        });
+      }
+
+      await writeAuditLog(admin, deps.logger, {
+        actorId: actor.userId,
+        action: "enquiry.soft_deleted",
+        targetType: "enquiries",
+        targetId: id,
+        metadata: { enquiryCode: existing.enquiry_code },
+        ipAddress: requestMeta.ip,
+        userAgent: requestMeta.userAgent,
+        requestId: requestMeta.requestId,
+      });
+    },
   };
 }
 
@@ -629,6 +699,34 @@ const convertEnquiryRoute = createRoute({
   },
 });
 
+const deleteEnquiryRoute = createRoute({
+  method: "delete",
+  path: "/{id}",
+  tags: ["Enquiries"],
+  summary: "Soft-delete an unconverted enquiry (Administrator only)",
+  request: {
+    params: z.object({ id: UuidSchema }),
+  },
+  responses: {
+    200: {
+      description: "Enquiry archived",
+      content: { "application/json": { schema: ActionSuccessResponseSchema } },
+    },
+    403: {
+      description: "Admin access required",
+      content: { "application/json": { schema: ErrorEnvelopeSchema } },
+    },
+    404: {
+      description: "Enquiry not found",
+      content: { "application/json": { schema: ErrorEnvelopeSchema } },
+    },
+    409: {
+      description: "Enquiry has already been converted to a booking",
+      content: { "application/json": { schema: ErrorEnvelopeSchema } },
+    },
+  },
+});
+
 export function createEnquiriesRouter(
   deps: AppDependencies,
   service: EnquiriesService = createSupabaseEnquiriesService(deps),
@@ -712,6 +810,25 @@ export function createEnquiriesRouter(
       },
     });
     return c.json(result, 201);
+  });
+
+  router.use("/:id", forMethods(["DELETE"], requireAdmin()));
+  router.openapi(deleteEnquiryRoute, async (c) => {
+    const auth = c.get("auth")!;
+    const { id } = c.req.valid("param");
+    await service.softDeleteEnquiry({
+      id,
+      actor: auth,
+      requestMeta: {
+        ip: extractClientIp(c),
+        userAgent: c.req.header("user-agent") ?? null,
+        requestId: c.get("requestId"),
+      },
+    });
+    return c.json(
+      { ok: true as const, message: "Enquiry archived successfully." },
+      200,
+    );
   });
 
   return router;

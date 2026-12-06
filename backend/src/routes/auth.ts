@@ -15,10 +15,11 @@ import { writeAuditLog } from "../lib/audit.js";
 import { AppError } from "../lib/errors.js";
 import { maskEmail } from "../lib/logger.js";
 import {
+  createRateLimitMiddleware,
+  enforceEmailRateLimit,
   extractClientIp,
   InMemoryRateLimiter,
   RATE_LIMIT_POLICIES,
-  createRateLimitMiddleware,
 } from "../lib/rate-limit.js";
 import { hashInviteToken } from "../lib/tokens.js";
 import {
@@ -529,6 +530,11 @@ export function createAuthRouter(
   router.use("/forgot-password", sensitiveLimiter);
   router.openapi(forgotPasswordRoute, async (c) => {
     const { email } = c.req.valid("json");
+    await enforceEmailRateLimit(
+      rateLimiter,
+      RATE_LIMIT_POLICIES.FORGOT_PASSWORD_EMAIL,
+      email,
+    );
     const primaryOrigin = deps.env.FRONTEND_ORIGIN[0] ?? "http://localhost:3000";
     const redirectTo = `${primaryOrigin.replace(/\/$/, "")}/reset-password`;
     try {

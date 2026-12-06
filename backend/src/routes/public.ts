@@ -23,6 +23,7 @@ import { writeAuditLog } from "../lib/audit.js";
 import { AppError } from "../lib/errors.js";
 import {
   createRateLimitMiddleware,
+  enforceEmailRateLimit,
   extractClientIp,
   InMemoryRateLimiter,
   RATE_LIMIT_POLICIES,
@@ -544,6 +545,13 @@ export function createPublicRouter(
 
   router.openapi(submitPublicEnquiryRoute, async (c) => {
     const input = c.req.valid("json");
+    if (!input.website || input.website.trim().length === 0) {
+      await enforceEmailRateLimit(
+        rateLimiter,
+        RATE_LIMIT_POLICIES.PUBLIC_ENQUIRY_EMAIL,
+        input.email,
+      );
+    }
     const result = await service.submitPublicEnquiry({
       input,
       requestMeta: {

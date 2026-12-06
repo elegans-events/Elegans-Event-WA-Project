@@ -234,6 +234,25 @@ export function createErrorHandler(logger: Logger, isProduction: boolean) {
     const userId = c.get("userId");
 
     if (err instanceof AppError) {
+      if (err.status >= 500) {
+        logger.error(
+          {
+            err,
+            cause: err.cause,
+            requestId,
+            method: c.req.method,
+            path: c.req.path,
+            userId,
+          },
+          err.message,
+        );
+        captureUnexpectedException(err.cause ?? err, {
+          requestId,
+          path: c.req.path,
+          method: c.req.method,
+          ...(userId ? { userId } : {}),
+        });
+      }
       const envelope = buildErrorEnvelope({
         code: err.code,
         message: err.message,

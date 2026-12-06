@@ -6,7 +6,11 @@ import {
   createErrorHandler,
   zodToFieldErrors,
 } from "./lib/errors.js";
-import { InMemoryRateLimiter } from "./lib/rate-limit.js";
+import {
+  createRateLimitMiddleware,
+  InMemoryRateLimiter,
+  RATE_LIMIT_POLICIES,
+} from "./lib/rate-limit.js";
 import { createAdminSupabaseClient } from "./lib/supabase.js";
 import { createBodyLimitMiddleware } from "./middleware/body-limit.js";
 import {
@@ -15,6 +19,7 @@ import {
 } from "./middleware/idempotency.js";
 import { createRequestIdMiddleware } from "./middleware/request-id.js";
 import { createSecurityHeadersMiddleware } from "./middleware/security-headers.js";
+import { createAuditLogsRouter } from "./routes/audit-logs.js";
 import { createAuthRouter } from "./routes/auth.js";
 import { createBookingsRouter } from "./routes/bookings.js";
 import { createCalendarRouter } from "./routes/calendar.js";
@@ -71,7 +76,10 @@ export function createApp(deps: AppDependencies): OpenAPIHono<AppBindings> {
   const allowedOrigins = new Set(resolvedDeps.env.FRONTEND_ORIGIN);
 
   app.use("*", createRequestIdMiddleware(resolvedDeps.logger));
-  app.use("*", createSecurityHeadersMiddleware());
+  app.use(
+    "*",
+    createSecurityHeadersMiddleware(resolvedDeps.env.NODE_ENV === "production"),
+  );
   app.use(
     "*",
     cors({
@@ -99,6 +107,10 @@ export function createApp(deps: AppDependencies): OpenAPIHono<AppBindings> {
     }),
   );
   app.use("*", createBodyLimitMiddleware());
+  app.use(
+    "/api/*",
+    createRateLimitMiddleware(rateLimiter, RATE_LIMIT_POLICIES.GENERAL_API),
+  );
 
   app.onError(
     createErrorHandler(
@@ -136,11 +148,20 @@ export function createApp(deps: AppDependencies): OpenAPIHono<AppBindings> {
   app.route("/api/dashboard", createDashboardRouter(resolvedDeps));
   app.route("/api/notifications", createNotificationsRouter(resolvedDeps));
   app.route("/api/exports", createExportsRouter(resolvedDeps));
+  app.route("/api/audit-logs", createAuditLogsRouter(resolvedDeps));
 
   if (
     resolvedDeps.env.NODE_ENV !== "production" ||
     resolvedDeps.env.ENABLE_OPENAPI_DOCS
   ) {
+    app.openAPIRegistry.registerComponent("securitySchemes", "bearerAuth", {
+      type: "http",
+      scheme: "bearer",
+      bearerFormat: "JWT",
+      description:
+        "Supabase Auth JWT passed in Authorization: Bearer <token>. Public and health routes do not require a token.",
+    });
+
     app.doc("/openapi.json", {
       openapi: "3.1.0",
       info: {
@@ -149,7 +170,29 @@ export function createApp(deps: AppDependencies): OpenAPIHono<AppBindings> {
         description:
           "Unified Hono + Supabase REST API powering Public Enquiries, Business Owner Portal, and Event Coordinator Workspace.",
       },
+      security: [{ bearerAuth: [] }],
     });
+
+    app.get("/docs", (c) =>
+      c.html(`<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Élégans Events API Reference</title>
+    <style>
+      body { margin: 0; padding: 0; }
+    </style>
+  </head>
+  <body>
+    <script
+      id="api-reference"
+      data-url="/openapi.json"
+    ></script>
+    <script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference"></script>
+  </body>
+</html>`),
+    );
   }
 
   return app;

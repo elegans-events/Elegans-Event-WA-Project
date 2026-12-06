@@ -19,6 +19,7 @@ import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { writeAuditLog } from "../lib/audit.js";
 import { AppError } from "../lib/errors.js";
 import { extractClientIp } from "../lib/rate-limit.js";
+import { invalidateStudioSettingsCache } from "../lib/studio-cache.js";
 import { createAnonSupabaseClient } from "../lib/supabase.js";
 import { createAuthMiddleware } from "../middleware/auth.js";
 import { forMethods, requireAdmin } from "../middleware/rbac.js";
@@ -374,6 +375,8 @@ export function createSupabaseSettingsService(
           cause: error,
         });
       }
+
+      invalidateStudioSettingsCache(deps.env.SUPABASE_URL);
 
       await writeAuditLog(admin, deps.logger, {
         actorId: actor.userId,

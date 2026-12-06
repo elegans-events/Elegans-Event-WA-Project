@@ -1,5 +1,6 @@
 import { ERROR_CODES } from "@elegans/shared";
 import type { Context, MiddlewareHandler } from "hono";
+import { createHash } from "node:crypto";
 import type { AppBindings } from "../types.js";
 import { AppError } from "./errors.js";
 
@@ -31,6 +32,15 @@ export class InMemoryRateLimiter implements RateLimiterStore {
     this.maxKeys = maxKeys;
   }
 
+  private pruneExpired(now: number, maxWindowMs: number): void {
+    const cutoff = now - maxWindowMs;
+    for (const [key, entry] of this.buckets.entries()) {
+      if (entry.timestamps.every((ts) => ts <= cutoff)) {
+        this.buckets.delete(key);
+      }
+    }
+  }
+
   public consume(
     key: string,
     limit: number,
@@ -40,9 +50,12 @@ export class InMemoryRateLimiter implements RateLimiterStore {
     const windowStart = now - windowMs;
 
     if (!this.buckets.has(key) && this.buckets.size >= this.maxKeys) {
-      const oldestKey = this.buckets.keys().next().value;
-      if (oldestKey !== undefined) {
-        this.buckets.delete(oldestKey);
+      this.pruneExpired(now, windowMs);
+      if (this.buckets.size >= this.maxKeys) {
+        const oldestKey = this.buckets.keys().next().value;
+        if (oldestKey !== undefined) {
+          this.buckets.delete(oldestKey);
+        }
       }
     }
 
@@ -99,9 +112,19 @@ export const RATE_LIMIT_POLICIES = {
     limit: 5,
     windowMs: 15 * 60 * 1000,
   },
+  PUBLIC_ENQUIRY_EMAIL: {
+    name: "public_enquiry_email",
+    limit: 5,
+    windowMs: 60 * 60 * 1000,
+  },
   AUTH_SENSITIVE: {
     name: "auth_sensitive",
     limit: 10,
+    windowMs: 15 * 60 * 1000,
+  },
+  FORGOT_PASSWORD_EMAIL: {
+    name: "forgot_password_email",
+    limit: 5,
     windowMs: 15 * 60 * 1000,
   },
   EXPORTS: {
@@ -113,8 +136,43 @@ export const RATE_LIMIT_POLICIES = {
     name: "general_api",
     limit: 120,
     windowMs: 60 * 1000,
+    keyGenerator: (c: Context<AppBindings>) => {
+      const userId = c.get("userId");
+      if (userId) return `user:${userId}`;
+      const auth = c.req.header("authorization");
+      if (auth?.startsWith("Bearer ") && auth.length > 16) {
+        const fp = createHash("sha256")
+          .update(auth.slice(7))
+          .digest("hex")
+          .slice(0, 16);
+        return `tok:${fp}`;
+      }
+      return `ip:${extractClientIp(c)}`;
+    },
   },
 } as const;
+
+export async function enforceEmailRateLimit(
+  store: RateLimiterStore,
+  policy: RateLimitPolicy,
+  email: string,
+): Promise<RateLimitResult> {
+  const normalized = email.trim().toLowerCase();
+  const result = await store.consume(
+    `${policy.name}:${normalized}`,
+    policy.limit,
+    policy.windowMs,
+  );
+  if (!result.allowed) {
+    throw new AppError({
+      code: ERROR_CODES.RATE_LIMIT_EXCEEDED,
+      status: 429,
+      message: "Too many requests for this email address. Please try again later.",
+      details: { retryAfterSeconds: result.retryAfterSeconds },
+    });
+  }
+  return result;
+}
 
 export function createRateLimitMiddleware(
   store: RateLimiterStore,

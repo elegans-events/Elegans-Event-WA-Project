@@ -4,6 +4,8 @@ import {
   type Database,
   ERROR_CODES,
   ErrorEnvelopeSchema,
+  type PaymentMethod,
+  type PaymentType,
   PaymentDetailResponseSchema,
   PaymentReceiptResponseSchema,
   PaymentRecordSchema,
@@ -280,18 +282,343 @@ export function createSupabasePaymentsService(
 
     async listPayments(query) {
       const admin = requireAdminClient();
+      const offset = (query.page - 1) * query.pageSize;
+      const searchTrim = query.search?.trim() ?? "";
+      const clientTrim = query.clientSearch?.trim() ?? "";
+      const eventTrim = query.eventSearch?.trim() ?? "";
+
+      const computeTotals = (
+        rows: Array<{
+          currency: string;
+          paymentType: PaymentType;
+          amount: string | number;
+        }>,
+        defaultCurrency: string,
+      ) => {
+        const byCur = new Map<string, number>();
+        for (const item of rows) {
+          const signed =
+            item.paymentType === "refund"
+              ? -Number(item.amount)
+              : Number(item.amount);
+          byCur.set(item.currency, (byCur.get(item.currency) ?? 0) + signed);
+        }
+
+        const filteredTotalsByCurrency: Record<string, string> = {};
+        for (const [cur, sum] of byCur.entries()) {
+          filteredTotalsByCurrency[cur] = sum.toFixed(2);
+        }
+
+        const primaryTotal =
+          filteredTotalsByCurrency[defaultCurrency] ??
+          (byCur.size === 1
+            ? ([...byCur.values()][0] ?? 0).toFixed(2)
+            : "0.00");
+
+        return { primaryTotal, filteredTotalsByCurrency };
+      };
+
+      if (deps.dbConnection) {
+        const sql = deps.dbConnection.sql;
+        const conditions = [sql`TRUE`];
+
+        if (query.bookingId) {
+          conditions.push(sql`p.booking_id = ${query.bookingId}::uuid`);
+        }
+        if (query.clientId) {
+          conditions.push(sql`p.client_id = ${query.clientId}::uuid`);
+        }
+        if (query.paymentDate) {
+          conditions.push(sql`p.payment_date = ${query.paymentDate}::date`);
+        }
+        if (query.paymentMethod !== "all") {
+          conditions.push(
+            sql`p.payment_method = ${query.paymentMethod}::public.payment_method`,
+          );
+        }
+        if (query.paymentType !== "all") {
+          conditions.push(
+            sql`p.payment_type = ${query.paymentType}::public.payment_type`,
+          );
+        }
+        if (clientTrim.length > 0) {
+          const pattern = `%${clientTrim.replace(/[\\%_]/g, "\\$&")}%`;
+          conditions.push(sql`c.full_name ILIKE ${pattern} ESCAPE '\\'`);
+        }
+        if (eventTrim.length > 0) {
+          const pattern = `%${eventTrim.replace(/[\\%_]/g, "\\$&")}%`;
+          conditions.push(sql`(
+            COALESCE(e.title, '') ILIKE ${pattern} ESCAPE '\\'
+            OR COALESCE(e.event_code, '') ILIKE ${pattern} ESCAPE '\\'
+            OR b.title ILIKE ${pattern} ESCAPE '\\'
+          )`);
+        }
+        if (searchTrim.length > 0) {
+          const pattern = `%${searchTrim.replace(/[\\%_]/g, "\\$&")}%`;
+          conditions.push(sql`(
+            p.payment_code ILIKE ${pattern} ESCAPE '\\'
+            OR p.receipt_code ILIKE ${pattern} ESCAPE '\\'
+            OR b.booking_code ILIKE ${pattern} ESCAPE '\\'
+            OR c.full_name ILIKE ${pattern} ESCAPE '\\'
+            OR COALESCE(p.reference_number, '') ILIKE ${pattern} ESCAPE '\\'
+          )`);
+        }
+
+        const whereClause = conditions.reduce(
+          (acc, cond) => sql`${acc} AND ${cond}`,
+        );
+
+        const totalsPromise = sql<
+          Array<{
+            currency: CurrencyCode;
+            row_count: number;
+            net_total: string;
+          }>
+        >`
+          SELECT
+            p.currency,
+            COUNT(*)::int AS row_count,
+            COALESCE(
+              SUM(
+                CASE WHEN p.payment_type = 'refund'::public.payment_type
+                  THEN -p.amount
+                  ELSE p.amount
+                END
+              ),
+              0
+            )::numeric(14,2)::text AS net_total
+          FROM public.payments p
+          JOIN public.bookings b ON b.id = p.booking_id
+          LEFT JOIN public.events e ON e.id = p.event_id
+          JOIN public.clients c ON c.id = p.client_id
+          WHERE ${whereClause}
+          GROUP BY p.currency
+        `;
+
+        const rowsPromise = sql<
+          Array<{
+            id: string;
+            payment_code: string;
+            receipt_code: string;
+            booking_id: string;
+            booking_code: string;
+            booking_title: string;
+            event_id: string | null;
+            event_code: string | null;
+            event_title: string | null;
+            client_id: string;
+            client_name: string;
+            payment_type: PaymentType;
+            currency: CurrencyCode;
+            amount: string;
+            payment_date: string;
+            payment_method: PaymentMethod;
+            reference_number: string | null;
+            notes: string | null;
+            recorded_by: string;
+            recorded_by_name: string;
+            created_at: Date | string;
+            updated_at: Date | string;
+          }>
+        >`
+          SELECT
+            p.id,
+            p.payment_code,
+            p.receipt_code,
+            p.booking_id,
+            b.booking_code,
+            b.title AS booking_title,
+            p.event_id,
+            e.event_code,
+            e.title AS event_title,
+            p.client_id,
+            c.full_name AS client_name,
+            p.payment_type,
+            p.currency,
+            p.amount::numeric(14,2)::text AS amount,
+            p.payment_date::text AS payment_date,
+            p.payment_method,
+            p.reference_number,
+            p.notes,
+            p.recorded_by,
+            COALESCE(sp.full_name, 'Administrator') AS recorded_by_name,
+            p.created_at,
+            p.updated_at
+          FROM public.payments p
+          JOIN public.bookings b ON b.id = p.booking_id
+          LEFT JOIN public.events e ON e.id = p.event_id
+          JOIN public.clients c ON c.id = p.client_id
+          LEFT JOIN public.staff_profiles sp ON sp.id = p.recorded_by
+          WHERE ${whereClause}
+          ORDER BY p.payment_date DESC, p.created_at DESC, p.id DESC
+          LIMIT ${query.pageSize}
+          OFFSET ${offset}
+        `;
+
+        const studioPromise = sql<Array<{ default_currency: CurrencyCode }>>`
+          SELECT default_currency
+          FROM public.studio_settings
+          WHERE singleton_key = true
+          LIMIT 1
+        `;
+
+        const [totalsRows, rows, studioRows] = await Promise.all([
+          totalsPromise,
+          rowsPromise,
+          studioPromise,
+        ]);
+
+        let total = 0;
+        const filteredTotalsByCurrency: Record<string, string> = {};
+        for (const t of totalsRows) {
+          total += t.row_count;
+          filteredTotalsByCurrency[t.currency] = Number(t.net_total).toFixed(2);
+        }
+        const defaultCurrency = studioRows[0]?.default_currency ?? "USD";
+        const primaryTotal =
+          filteredTotalsByCurrency[defaultCurrency] ??
+          (totalsRows.length === 1
+            ? Number(totalsRows[0]?.net_total ?? 0).toFixed(2)
+            : "0.00");
+
+        const toIso = (val: Date | string) =>
+          val instanceof Date ? val.toISOString() : val;
+
+        return {
+          items: rows.map((row) => ({
+            id: row.id,
+            paymentCode: row.payment_code,
+            receiptCode: row.receipt_code,
+            bookingId: row.booking_id,
+            bookingCode: row.booking_code,
+            bookingTitle: row.booking_title,
+            eventId: row.event_id,
+            eventCode: row.event_code,
+            eventTitle: row.event_title,
+            clientId: row.client_id,
+            clientName: row.client_name,
+            paymentType: row.payment_type,
+            currency: row.currency,
+            amount: Number(row.amount).toFixed(2),
+            paymentDate: row.payment_date,
+            paymentMethod: row.payment_method,
+            referenceNumber: row.reference_number,
+            notes: row.notes,
+            recordedBy: row.recorded_by,
+            recordedByName: row.recorded_by_name,
+            createdAt: toIso(row.created_at),
+            updatedAt: toIso(row.updated_at),
+          })),
+          meta: buildPaginationMeta(total, query.page, query.pageSize),
+          filteredTotal: primaryTotal,
+          filteredTotalsByCurrency,
+        };
+      }
+
+      const hasTextSearch =
+        searchTrim.length > 0 ||
+        clientTrim.length > 0 ||
+        eventTrim.length > 0;
+
+      const studioReq = admin
+        .from("studio_settings")
+        .select("default_currency")
+        .eq("singleton_key", true)
+        .maybeSingle();
+
+      if (!hasTextSearch) {
+        let rowsReq = admin
+          .from("payments")
+          .select("*", { count: "exact" });
+        let totalsReq = admin
+          .from("payments")
+          .select("currency, payment_type, amount");
+
+        if (query.bookingId) {
+          rowsReq = rowsReq.eq("booking_id", query.bookingId);
+          totalsReq = totalsReq.eq("booking_id", query.bookingId);
+        }
+        if (query.clientId) {
+          rowsReq = rowsReq.eq("client_id", query.clientId);
+          totalsReq = totalsReq.eq("client_id", query.clientId);
+        }
+        if (query.paymentDate) {
+          rowsReq = rowsReq.eq("payment_date", query.paymentDate);
+          totalsReq = totalsReq.eq("payment_date", query.paymentDate);
+        }
+        if (query.paymentMethod !== "all") {
+          rowsReq = rowsReq.eq("payment_method", query.paymentMethod);
+          totalsReq = totalsReq.eq("payment_method", query.paymentMethod);
+        }
+        if (query.paymentType !== "all") {
+          rowsReq = rowsReq.eq("payment_type", query.paymentType);
+          totalsReq = totalsReq.eq("payment_type", query.paymentType);
+        }
+
+        const [
+          { data: pageRows, count, error },
+          { data: summaryRows, error: sumErr },
+          { data: studio },
+        ] = await Promise.all([
+          rowsReq
+            .order("payment_date", { ascending: false })
+            .order("created_at", { ascending: false })
+            .range(offset, offset + query.pageSize - 1),
+          totalsReq,
+          studioReq,
+        ]);
+
+        if (error || sumErr) {
+          throw new AppError({
+            code: ERROR_CODES.INTERNAL_ERROR,
+            status: 500,
+            message: "Failed to load payments ledger.",
+            cause: error ?? sumErr,
+          });
+        }
+
+        const items = await hydratePayments(pageRows ?? []);
+        const total = count ?? (pageRows ?? []).length;
+        const defaultCurrency = studio?.default_currency ?? "USD";
+        const { primaryTotal, filteredTotalsByCurrency } = computeTotals(
+          (summaryRows ?? []).map((r) => ({
+            currency: r.currency,
+            paymentType: r.payment_type,
+            amount: r.amount,
+          })),
+          defaultCurrency,
+        );
+
+        return {
+          items,
+          meta: buildPaginationMeta(total, query.page, query.pageSize),
+          filteredTotal: primaryTotal,
+          filteredTotalsByCurrency,
+        };
+      }
+
+      let candidateReq = admin.from("payments").select("*");
+      if (query.bookingId) {
+        candidateReq = candidateReq.eq("booking_id", query.bookingId);
+      }
+      if (query.clientId) {
+        candidateReq = candidateReq.eq("client_id", query.clientId);
+      }
+      if (query.paymentDate) {
+        candidateReq = candidateReq.eq("payment_date", query.paymentDate);
+      }
+      if (query.paymentMethod !== "all") {
+        candidateReq = candidateReq.eq("payment_method", query.paymentMethod);
+      }
+      if (query.paymentType !== "all") {
+        candidateReq = candidateReq.eq("payment_type", query.paymentType);
+      }
 
       const [{ data: payments, error }, { data: studio }] = await Promise.all([
-        admin
-          .from("payments")
-          .select("*")
+        candidateReq
           .order("payment_date", { ascending: false })
           .order("created_at", { ascending: false }),
-        admin
-          .from("studio_settings")
-          .select("default_currency")
-          .eq("singleton_key", true)
-          .maybeSingle(),
+        studioReq,
       ]);
 
       if (error) {
@@ -304,30 +631,11 @@ export function createSupabasePaymentsService(
       }
 
       const hydrated = await hydratePayments(payments ?? []);
-      const searchLower = query.search?.trim().toLowerCase() ?? "";
-      const clientLower = query.clientSearch?.trim().toLowerCase() ?? "";
-      const eventLower = query.eventSearch?.trim().toLowerCase() ?? "";
+      const searchLower = searchTrim.toLowerCase();
+      const clientLower = clientTrim.toLowerCase();
+      const eventLower = eventTrim.toLowerCase();
 
       const filtered = hydrated.filter((item) => {
-        if (query.bookingId && item.bookingId !== query.bookingId) {
-          return false;
-        }
-        if (query.clientId && item.clientId !== query.clientId) return false;
-        if (query.paymentDate && item.paymentDate !== query.paymentDate) {
-          return false;
-        }
-        if (
-          query.paymentMethod !== "all" &&
-          item.paymentMethod !== query.paymentMethod
-        ) {
-          return false;
-        }
-        if (
-          query.paymentType !== "all" &&
-          item.paymentType !== query.paymentType
-        ) {
-          return false;
-        }
         if (clientLower && !item.clientName.toLowerCase().includes(clientLower)) {
           return false;
         }
@@ -351,26 +659,11 @@ export function createSupabasePaymentsService(
         return true;
       });
 
-      const byCur = new Map<string, number>();
-      for (const item of filtered) {
-        const signed =
-          item.paymentType === "refund"
-            ? -Number(item.amount)
-            : Number(item.amount);
-        byCur.set(item.currency, (byCur.get(item.currency) ?? 0) + signed);
-      }
-
-      const filteredTotalsByCurrency: Record<string, string> = {};
-      for (const [cur, sum] of byCur.entries()) {
-        filteredTotalsByCurrency[cur] = sum.toFixed(2);
-      }
-
       const defaultCurrency = studio?.default_currency ?? "USD";
-      const primaryTotal =
-        filteredTotalsByCurrency[defaultCurrency] ??
-        (byCur.size === 1
-          ? ([...byCur.values()][0] ?? 0).toFixed(2)
-          : "0.00");
+      const { primaryTotal, filteredTotalsByCurrency } = computeTotals(
+        filtered,
+        defaultCurrency,
+      );
 
       return {
         items: slicePage(filtered, query.page, query.pageSize),
