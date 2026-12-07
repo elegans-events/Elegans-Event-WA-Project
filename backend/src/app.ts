@@ -7,8 +7,8 @@ import {
   zodToFieldErrors,
 } from "./lib/errors.js";
 import {
+  createRateLimiterFromEnv,
   createRateLimitMiddleware,
-  InMemoryRateLimiter,
   RATE_LIMIT_POLICIES,
 } from "./lib/rate-limit.js";
 import { createAdminSupabaseClient } from "./lib/supabase.js";
@@ -41,7 +41,8 @@ import type { AppBindings, AppDependencies } from "./types.js";
 export function createApp(deps: AppDependencies): OpenAPIHono<AppBindings> {
   const adminSupabase =
     deps.adminSupabase ?? createAdminSupabaseClient(deps.env);
-  const rateLimiter = deps.rateLimiter ?? new InMemoryRateLimiter();
+  const rateLimiter =
+    deps.rateLimiter ?? createRateLimiterFromEnv(deps.env, deps.logger);
   const idempotencyStore =
     deps.idempotencyStore ??
     (deps.env.NODE_ENV === "test"

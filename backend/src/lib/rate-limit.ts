@@ -1,6 +1,8 @@
 import { ERROR_CODES } from "@elegans/shared";
 import type { Context, MiddlewareHandler } from "hono";
 import { createHash } from "node:crypto";
+import type { Logger } from "pino";
+import type { AppEnv } from "../env.js";
 import type { AppBindings } from "../types.js";
 import { AppError } from "./errors.js";
 
@@ -88,6 +90,141 @@ export class InMemoryRateLimiter implements RateLimiterStore {
   }
 }
 
+interface UpstashPipelineEntry {
+  result?: unknown;
+  error?: string;
+}
+
+export class UpstashRedisRateLimiter implements RateLimiterStore {
+  private readonly restUrl: string;
+  private readonly token: string | undefined;
+  private readonly logger: Logger | undefined;
+  private readonly fallback: RateLimiterStore;
+
+  constructor(options: {
+    restUrl: string;
+    token?: string | undefined;
+    logger?: Logger | undefined;
+    fallback?: RateLimiterStore | undefined;
+  }) {
+    this.restUrl = options.restUrl.replace(/\/+$/, "");
+    this.token = options.token;
+    this.logger = options.logger;
+    this.fallback = options.fallback ?? new InMemoryRateLimiter();
+  }
+
+  private async pipeline(
+    commands: Array<Array<string | number>>,
+  ): Promise<UpstashPipelineEntry[]> {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    if (this.token) {
+      headers.Authorization = `Bearer ${this.token}`;
+    }
+
+    const response = await fetch(`${this.restUrl}/pipeline`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(commands),
+    });
+
+    if (!response.ok) {
+      throw new Error(`Upstash Redis pipeline failed with HTTP ${response.status}`);
+    }
+
+    const data: unknown = await response.json();
+    if (!Array.isArray(data)) {
+      throw new Error("Upstash Redis pipeline returned non-array response");
+    }
+    return data.map((entry): UpstashPipelineEntry =>
+      entry && typeof entry === "object" ? (entry as UpstashPipelineEntry) : {},
+    );
+  }
+
+  public async consume(
+    key: string,
+    limit: number,
+    windowMs: number,
+  ): Promise<RateLimitResult> {
+    const redisKey = `ratelimit:${key}`;
+    try {
+      const results = await this.pipeline([
+        ["INCR", redisKey],
+        ["PTTL", redisKey],
+      ]);
+
+      const countEntry = results[0];
+      const pttlEntry = results[1];
+      if (countEntry?.error) {
+        throw new Error(countEntry.error);
+      }
+
+      const count = Number(countEntry?.result ?? 1);
+      let pttl = Number(pttlEntry?.result ?? -1);
+
+      if (count === 1 || pttl < 0) {
+        await this.pipeline([["PEXPIRE", redisKey, windowMs]]);
+        pttl = windowMs;
+      }
+
+      const ttlMs = pttl > 0 ? pttl : windowMs;
+      const now = Date.now();
+      const allowed = count <= limit;
+
+      return {
+        allowed,
+        limit,
+        remaining: Math.max(0, limit - count),
+        retryAfterSeconds: allowed ? 0 : Math.max(1, Math.ceil(ttlMs / 1000)),
+        resetEpochSeconds: Math.ceil((now + ttlMs) / 1000),
+      };
+    } catch (err) {
+      this.logger?.warn(
+        { err: err instanceof Error ? err.message : String(err), key },
+        "Redis rate-limit store unavailable; falling back to in-memory limiter",
+      );
+      return this.fallback.consume(key, limit, windowMs);
+    }
+  }
+}
+
+export function createRateLimiterFromEnv(
+  env: AppEnv,
+  logger?: Logger,
+): RateLimiterStore {
+  const rawUrl = env.RATE_LIMIT_REDIS_URL?.trim();
+  if (!rawUrl) {
+    return new InMemoryRateLimiter();
+  }
+
+  if (rawUrl.startsWith("https://") || rawUrl.startsWith("http://")) {
+    try {
+      const parsed = new URL(rawUrl);
+      const authToken = parsed.password || parsed.username || undefined;
+      const pathToken = parsed.pathname.replace(/^\/+/, "") || undefined;
+      const token = authToken ?? pathToken;
+      const restUrl = `${parsed.protocol}//${parsed.host}`;
+      return new UpstashRedisRateLimiter({
+        restUrl,
+        token,
+        logger,
+      });
+    } catch (err) {
+      logger?.warn(
+        { err: err instanceof Error ? err.message : String(err) },
+        "Invalid RATE_LIMIT_REDIS_URL; falling back to in-memory rate limiter",
+      );
+      return new InMemoryRateLimiter();
+    }
+  }
+
+  logger?.warn(
+    "Unsupported RATE_LIMIT_REDIS_URL scheme (expected https:// Upstash REST URL); falling back to in-memory rate limiter",
+  );
+  return new InMemoryRateLimiter();
+}
+
 export function extractClientIp(c: Context<AppBindings>): string {
   const forwarded = c.req.header("x-forwarded-for");
   if (forwarded) {
@@ -114,7 +251,7 @@ export const RATE_LIMIT_POLICIES = {
   },
   PUBLIC_ENQUIRY_EMAIL: {
     name: "public_enquiry_email",
-    limit: 5,
+    limit: 3,
     windowMs: 60 * 60 * 1000,
   },
   AUTH_SENSITIVE: {

@@ -10,10 +10,12 @@ import { createApp } from "../../src/app.js";
 import { parseEnv } from "../../src/env.js";
 import type { DbConnection } from "../../src/lib/db.js";
 import { AppError, createErrorHandler } from "../../src/lib/errors.js";
-import { createLogger } from "../../src/lib/logger.js";
+import { createLogger, getLoggerRedactPaths } from "../../src/lib/logger.js";
 import {
+  createRateLimiterFromEnv,
   InMemoryRateLimiter,
   RATE_LIMIT_POLICIES,
+  UpstashRedisRateLimiter,
 } from "../../src/lib/rate-limit.js";
 import { invalidateStudioSettingsCache } from "../../src/lib/studio-cache.js";
 import type { TypedSupabaseClient } from "../../src/lib/supabase.js";
@@ -240,8 +242,8 @@ describe("Production Backend Hardening, Audit & Soft-Delete Suite", () => {
       expect(botRes.status).toBe(202);
     }
 
-    // Real submissions across rotating IPs still get all 5 email slots before hitting 429
-    for (let i = 0; i < 5; i += 1) {
+    // Real submissions across rotating IPs still get all 3 email slots before hitting 429
+    for (let i = 0; i < 3; i += 1) {
       const res = await app.request("/api/public/enquiries", {
         method: "POST",
         headers: {
@@ -1057,5 +1059,59 @@ describe("Production Backend Hardening, Audit & Soft-Delete Suite", () => {
     const html = await docsRes.text();
     expect(html).toContain("@scalar/api-reference");
     expect(html).toContain("/openapi.json");
+  });
+
+  it("redacts email fields in production pino logs", () => {
+    const prodPaths = getLoggerRedactPaths("production");
+    expect(prodPaths).toContain("*.email");
+    expect(prodPaths).toContain("*.contact_email");
+    expect(prodPaths).toContain("*.contactEmail");
+    expect(prodPaths).toContain("req.body.email");
+
+    const devPaths = getLoggerRedactPaths("development");
+    expect(devPaths).not.toContain("*.email");
+  });
+
+  it("uses Upstash/Redis REST store when RATE_LIMIT_REDIS_URL is configured", async () => {
+    const limiter = createRateLimiterFromEnv(
+      makeEnv({ RATE_LIMIT_REDIS_URL: "https://redis.upstash.invalid/token123" }),
+    );
+    expect(limiter).not.toBeInstanceOf(InMemoryRateLimiter);
+    expect(limiter).toBeInstanceOf(UpstashRedisRateLimiter);
+
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify([{ result: 1 }, { result: -1 }]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify([{ result: 1 }]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify([{ result: 4 }, { result: 45_000 }]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+
+    try {
+      const first = await limiter.consume("public_enquiry_email:a@b.com", 3, 60_000);
+      expect(first.allowed).toBe(true);
+      expect(first.remaining).toBe(2);
+
+      const fourth = await limiter.consume("public_enquiry_email:a@b.com", 3, 60_000);
+      expect(fourth.allowed).toBe(false);
+      expect(fourth.remaining).toBe(0);
+      expect(fourth.retryAfterSeconds).toBe(45);
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });

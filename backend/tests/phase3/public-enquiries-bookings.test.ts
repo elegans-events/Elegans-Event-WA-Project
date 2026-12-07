@@ -253,7 +253,10 @@ describe("Phase 3: Public Website, Enquiries & Bookings", () => {
           "Content-Type": "application/json",
           "X-Forwarded-For": "203.0.113.10",
         },
-        body: JSON.stringify(validPayload),
+        body: JSON.stringify({
+          ...validPayload,
+          email: `hina+${i}@example.com`,
+        }),
       });
       expect(ok.status).toBe(201);
     }
@@ -264,7 +267,10 @@ describe("Phase 3: Public Website, Enquiries & Bookings", () => {
         "Content-Type": "application/json",
         "X-Forwarded-For": "203.0.113.10",
       },
-      body: JSON.stringify(validPayload),
+      body: JSON.stringify({
+        ...validPayload,
+        email: "hina+blocked@example.com",
+      }),
     });
     expect(blocked.status).toBe(429);
     const errBody = (await blocked.json()) as { error: { code: string } };

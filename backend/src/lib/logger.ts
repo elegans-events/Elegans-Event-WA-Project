@@ -1,6 +1,6 @@
 import pino, { type Logger } from "pino";
 
-const REDACT_PATHS = [
+const BASE_REDACT_PATHS = [
   "req.headers.authorization",
   "req.headers.cookie",
   "req.headers['x-supabase-auth']",
@@ -19,6 +19,20 @@ const REDACT_PATHS = [
   "*.DATABASE_URL",
 ];
 
+const PRODUCTION_EMAIL_REDACT_PATHS = [
+  "*.email",
+  "*.contact_email",
+  "*.contactEmail",
+  "req.body.email",
+];
+
+export function getLoggerRedactPaths(nodeEnv: string = "development"): string[] {
+  if (nodeEnv === "production") {
+    return [...BASE_REDACT_PATHS, ...PRODUCTION_EMAIL_REDACT_PATHS];
+  }
+  return [...BASE_REDACT_PATHS];
+}
+
 export function createLogger(
   level: string = "info",
   nodeEnv: string = "development",
@@ -26,7 +40,7 @@ export function createLogger(
   return pino({
     level: nodeEnv === "test" ? "silent" : level,
     redact: {
-      paths: REDACT_PATHS,
+      paths: getLoggerRedactPaths(nodeEnv),
       censor: "[REDACTED]",
     },
     base: {
