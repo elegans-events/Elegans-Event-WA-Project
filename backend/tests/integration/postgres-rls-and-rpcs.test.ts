@@ -162,5 +162,8 @@ describe.skipIf(!ENABLED)("Live Postgres RLS, GiST & Financial RPC Verification"
     const paymentFailures = paymentResults.filter((r) => r.error !== null);
     expect(paymentSuccesses).toHaveLength(1);
     expect(paymentFailures).toHaveLength(1);
+    expect(String(paymentFailures[0]?.error?.message ?? "")).toMatch(
+      /PAYMENT_EXCEEDS_BALANCE/i,
+    );
   });
 });

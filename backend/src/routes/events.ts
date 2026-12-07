@@ -733,6 +733,38 @@ export function createSupabaseEventsService(
         });
       }
 
+      const nextBookingId =
+        input.bookingId !== undefined ? input.bookingId : existing.booking_id;
+      const nextClientId =
+        input.clientId !== undefined ? input.clientId : existing.client_id;
+
+      if (
+        (input.bookingId !== undefined || input.clientId !== undefined) &&
+        nextBookingId
+      ) {
+        const { data: booking } = await admin
+          .from("bookings")
+          .select("id, client_id")
+          .eq("id", nextBookingId)
+          .is("deleted_at", null)
+          .maybeSingle();
+
+        if (!booking) {
+          throw new AppError({
+            code: ERROR_CODES.RESOURCE_NOT_FOUND,
+            status: 404,
+            message: "Linked booking was not found.",
+          });
+        }
+        if (booking.client_id !== nextClientId) {
+          throw new AppError({
+            code: ERROR_CODES.VALIDATION_ERROR,
+            status: 422,
+            message: "Linked booking does not belong to the selected client.",
+          });
+        }
+      }
+
       const updatePayload: Database["public"]["Tables"]["events"]["Update"] =
         {};
       if (input.title !== undefined) updatePayload.title = input.title;
@@ -994,7 +1026,7 @@ export function createSupabaseEventsService(
           event_id: id,
           vendor_id: input.vendorId,
           status: input.status,
-          notes: input.notes ?? null,
+          notes: input.notes?.trim() || null,
           linked_by: actor.userId,
         })
         .select("*")
@@ -1063,7 +1095,9 @@ export function createSupabaseEventsService(
       const updatePayload: Database["public"]["Tables"]["event_vendors"]["Update"] =
         {};
       if (input.status !== undefined) updatePayload.status = input.status;
-      if (input.notes !== undefined) updatePayload.notes = input.notes;
+      if (input.notes !== undefined) {
+        updatePayload.notes = input.notes?.trim() || null;
+      }
 
       const { data: updated, error } = await admin
         .from("event_vendors")

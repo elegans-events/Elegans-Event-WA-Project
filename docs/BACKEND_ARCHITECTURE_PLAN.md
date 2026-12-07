@@ -52,7 +52,7 @@ Elegans-Event-WA-Project/
 │       │   ├── supabase.ts         # Per-request JWT Supabase client & Admin service client
 │       │   ├── db.ts               # Drizzle client via Supabase Transaction Pooler
 │       │   ├── resend.ts           # Resend transactional email client & templates
-│       │   └── rate-limit.ts       # Auth / public enquiry rate limiting
+│       │   └── rate-limit.ts       # Auth / public enquiry rate limiting (UpstashRedisRateLimiter via RATE_LIMIT_REDIS_URL + in-memory fallback)
 │       ├── middleware/
 │       │   ├── auth.ts             # JWT verification, staff_profile hydration, must_change_password gate
 │       │   └── rbac.ts             # requireRole() / requirePermission() / coordinator scope guards
@@ -179,20 +179,20 @@ All routes are documented automatically via `@hono/zod-openapi`, validated via `
 
 | Domain | Endpoints | Access Control |
 | :--- | :--- | :--- |
-| **Public** | `POST /api/public/enquiries` (rate-limited), `GET /api/public/gallery` | Public (Anon + Rate Limiter) |
+| **Public & Gallery** | `POST /api/public/enquiries` (rate-limited + Turnstile), `GET /api/public/gallery`, `POST /api/gallery`, `POST /api/gallery/upload-url`, `PATCH /api/gallery/:id`, `DELETE /api/gallery/:id` | Public (Anon + Rate Limiter) / **Admin only** for gallery mutations |
 | **Auth / Onboarding** | `GET /api/auth/invite/:token`, `POST /api/auth/accept-invite`, `POST /api/auth/complete-first-login`, `POST /api/auth/session-ping` | Public token / Authenticated |
 | **Dashboard** | `GET /api/dashboard/admin`, `GET /api/dashboard/coordinator` | Admin / Coordinator |
 | **Calendar** | `GET /api/calendar?view=day\|week\|month&date=...` | Role-scoped events + tasks |
 | **Clients** | `GET /api/clients`, `POST /api/clients`, `GET /api/clients/:id`, `PATCH /api/clients/:id`, `DELETE /api/clients/:id` | Admin full; Coordinator scoped read + `notes` edit |
-| **Enquiries** | `GET /api/enquiries`, `POST /api/enquiries`, `PATCH /api/enquiries/:id`, `POST /api/enquiries/:id/convert` | Admin full; Coordinator scoped |
-| **Bookings** | `GET /api/bookings`, `GET /api/bookings/:id`, `PATCH /api/bookings/:id`, `PATCH /api/bookings/:id/status`, `POST /api/bookings/:id/notes`, `PATCH /api/bookings/:id/readiness` | Admin full; Coordinator scoped operational edits |
-| **Events** | `GET /api/events`, `POST /api/events`, `GET /api/events/:id`, `PATCH /api/events/:id`, `POST /api/events/:id/staff`, `DELETE /api/events/:id/staff/:staffId`, `POST /api/events/:id/vendors` | Admin full; Coordinator scoped read + permitted edits |
+| **Enquiries** | `GET /api/enquiries`, `POST /api/enquiries`, `PATCH /api/enquiries/:id`, `DELETE /api/enquiries/:id`, `POST /api/enquiries/:id/convert` | Admin full (`DELETE` Admin only); Coordinator scoped |
+| **Bookings** | `GET /api/bookings`, `GET /api/bookings/:id`, `PATCH /api/bookings/:id`, `PATCH /api/bookings/:id/status` (dispatches `sendBookingStatusEmail`), `POST /api/bookings/:id/notes`, `PATCH /api/bookings/:id/readiness` | Admin full; Coordinator scoped operational edits |
+| **Events** | `GET /api/events`, `POST /api/events`, `GET /api/events/:id`, `PATCH /api/events/:id`, `DELETE /api/events/:id`, `POST /api/events/:id/staff`, `DELETE /api/events/:id/staff/:staffId`, `POST /api/events/:id/vendors`, `PATCH /api/events/:id/vendors/:vendorId`, `DELETE /api/events/:id/vendors/:vendorId` | Admin full (`DELETE` & vendor links Admin only); Coordinator scoped read + permitted edits |
 | **Vendors** | `GET /api/vendors`, `POST /api/vendors`, `GET /api/vendors/:id`, `PATCH /api/vendors/:id`, `POST /api/vendors/:id/events` | Admin full; Coordinator read on assigned event vendors |
-| **Payments** | `GET /api/payments/summary`, `GET /api/payments`, `POST /api/payments`, `GET /api/payments/:id`, `GET /api/payments/:id/receipt` | **Admin only** (Coordinator gets status-only summary on Booking/Client) |
-| **Tasks** | `GET /api/tasks`, `POST /api/tasks`, `GET /api/tasks/:id`, `PATCH /api/tasks/:id`, `PATCH /api/tasks/:id/status` | Admin full; Coordinator assigned tasks + status/note update |
+| **Payments** | `GET /api/payments/summary`, `GET /api/payments`, `POST /api/payments` (optional `sendReceipt` email), `GET /api/payments/:id`, `GET /api/payments/:id/receipt` | **Admin only** (Coordinator gets status-only summary on Booking/Client) |
+| **Tasks** | `GET /api/tasks`, `POST /api/tasks`, `GET /api/tasks/:id`, `PATCH /api/tasks/:id`, `DELETE /api/tasks/:id`, `PATCH /api/tasks/:id/status` | Admin full (`DELETE` Admin only); Coordinator assigned tasks + status/note update |
 | **Staff & Roles** | `GET /api/staff`, `POST /api/staff` (`Set Initial Password` or `Send Invite Link`), `GET /api/staff/:id`, `PATCH /api/staff/:id`, `POST /api/staff/:id/resend-invite` | **Admin only** |
 | **Notifications** | `GET /api/notifications`, `PATCH /api/notifications/:id/read`, `POST /api/notifications/read-all` | User-scoped (filtered for archived/restricted records) |
-| **Settings & Exports** | `GET /api/settings/me`, `PATCH /api/settings/me`, `GET /api/settings/studio`, `PATCH /api/settings/studio`, `POST /api/exports/:module` | Self / Admin for studio & bulk exports |
+| **Settings, Audit & Exports** | `GET /api/settings/me`, `PATCH /api/settings/me`, `GET /api/settings/studio`, `PATCH /api/settings/studio`, `GET /api/audit-logs`, `POST /api/exports/:module` | Self / **Admin only** for studio, audit logs & bulk exports |
 
 ---
 
@@ -205,9 +205,9 @@ All routes are documented automatically via `@hono/zod-openapi`, validated via `
    - `send-booking-status-email`: Notification to client/coordinator on confirmation or major status updates.
    - `send-payment-receipt`: Receipt summary email triggered optionally after manual payment entry.
 2. **Scheduled & Async Jobs (Trigger.dev v3/v4):**
-   - `daily-task-reminders` (Cron 08:00 studio TZ): Emails staff who opted into `notify_task_reminders` with tasks due today/tomorrow or overdue.
+   - `daily-task-reminders` (Hourly UTC cron gated on `08:00` in `studio_settings.timezone`): Emails staff who opted into `notify_task_reminders` with tasks due today/tomorrow or overdue.
    - `upcoming-shift-reminders` (Cron / delayed run 24h before event `start_time`): Dispatches event-day briefing reminder to assigned staff.
-   - `async-csv-pdf-export`: Generates large client, payment ledger, or staff activity CSV/PDF exports to a private signed Supabase Storage URL and emits a notification when ready.
+   - `async-csv-pdf-export`: Generates large client, payment ledger, or staff activity CSV or binary `pdfkit` PDF exports to a private signed Supabase Storage URL and emits a notification when ready.
 
 ---
 

@@ -384,8 +384,8 @@ export function createSupabaseClientsService(
           byCur.set(s.currency, entry);
         }
 
-        financialOverviewByCurrency = [...byCur.entries()].map(
-          ([currency, v]) => ({
+        financialOverviewByCurrency = [...byCur.entries()]
+          .map(([currency, v]) => ({
             currency,
             agreedAmount: v.agreed.toFixed(2),
             totalPaid: v.paid.toFixed(2),
@@ -395,8 +395,8 @@ export function createSupabaseClientsService(
                 ? 0
                 : Math.round(Math.min(100, (v.paid / v.agreed) * 100) * 10) /
                   10,
-          }),
-        );
+          }))
+          .sort((a, b) => a.currency.localeCompare(b.currency));
 
         const preferredCurrency: CurrencyCode = byCur.has(
           actor.studio.defaultCurrency,

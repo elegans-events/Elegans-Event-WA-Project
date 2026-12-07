@@ -593,17 +593,17 @@ describe("Phase 2 Clients Financial Projection & Vendors Routes", () => {
     expect(detail?.financialOverview?.outstandingBalance).toBe("100000.00");
     expect(detail?.financialOverviewByCurrency).toEqual([
       {
-        currency: "USD",
-        agreedAmount: "1000.00",
-        totalPaid: "500.00",
-        outstandingBalance: "500.00",
-        paidPercentage: 50,
-      },
-      {
         currency: "PKR",
         agreedAmount: "200000.00",
         totalPaid: "100000.00",
         outstandingBalance: "100000.00",
+        paidPercentage: 50,
+      },
+      {
+        currency: "USD",
+        agreedAmount: "1000.00",
+        totalPaid: "500.00",
+        outstandingBalance: "500.00",
         paidPercentage: 50,
       },
     ]);
@@ -614,8 +614,8 @@ describe("Phase 2 Clients Financial Projection & Vendors Routes", () => {
       actor: makeAuth({ studio: { ...makeAuth().studio, defaultCurrency: "GBP" } }),
       userSupabase: mockUserSupabase,
     });
-    expect(gbpDetail?.financialOverview?.currency).toBe("USD");
-    expect(gbpDetail?.financialOverview?.agreedAmount).toBe("1000.00");
+    expect(gbpDetail?.financialOverview?.currency).toBe("PKR");
+    expect(gbpDetail?.financialOverview?.agreedAmount).toBe("200000.00");
 
     // Coordinator with payment:read_summary omits raw amounts and financialOverviewByCurrency
     const coordDetail = await svc.getClientDetail({

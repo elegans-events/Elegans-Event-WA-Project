@@ -688,4 +688,150 @@ describe("Phase 3: Events, GiST Shift Overlap, and Tasks", () => {
     );
     expect(missingLink.status).toBe(404);
   });
+
+  it("rejects mismatched booking/client on PATCH /api/events/:id and normalizes empty vendor notes to null", async () => {
+    const { authService } = buildAuthDeps();
+    const logger = createLogger("silent", "test");
+    const eventId = "77777777-7777-4777-8777-777777777777";
+    const clientA = "11111111-1111-4111-8111-111111111111";
+    const clientB = "22222222-2222-4222-8222-222222222222";
+    const bookingId = "88888888-8888-4888-8888-888888888888";
+    const vendorId = "33333333-3333-4333-8333-333333333333";
+    const linkId = "55555555-5555-4555-8555-555555555555";
+    let capturedNotes: string | null | undefined;
+
+    const mockUser = {
+      from: (table: string) => {
+        if (table === "events") {
+          return {
+            select: () => ({
+              eq: () => ({
+                is: () => ({
+                  maybeSingle: () =>
+                    Promise.resolve({
+                      data: {
+                        id: eventId,
+                        client_id: clientA,
+                        booking_id: bookingId,
+                        start_time: "2027-01-10T10:00:00Z",
+                        end_time: "2027-01-10T18:00:00Z",
+                        updated_at: "2026-12-01T00:00:00Z",
+                      },
+                      error: null,
+                    }),
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === "staff_assignments") {
+          return {
+            select: () => ({
+              eq: () => ({
+                eq: () => ({
+                  is: () => ({
+                    maybeSingle: () =>
+                      Promise.resolve({ data: null, error: null }),
+                  }),
+                }),
+              }),
+            }),
+          };
+        }
+        throw new Error(`Unexpected user table: ${table}`);
+      },
+    };
+
+    const mockAdmin = {
+      from: (table: string) => {
+        if (table === "bookings") {
+          return {
+            select: () => ({
+              eq: () => ({
+                is: () => ({
+                  maybeSingle: () =>
+                    Promise.resolve({
+                      data: { id: bookingId, client_id: clientA },
+                      error: null,
+                    }),
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === "event_vendors") {
+          return {
+            select: () => ({
+              eq: () => ({
+                eq: () => ({
+                  maybeSingle: () =>
+                    Promise.resolve({
+                      data: {
+                        id: linkId,
+                        event_id: eventId,
+                        vendor_id: vendorId,
+                        status: "pending_quote",
+                        notes: "old",
+                      },
+                      error: null,
+                    }),
+                }),
+              }),
+            }),
+            update: (payload: { notes?: string | null }) => {
+              capturedNotes = payload.notes;
+              return {
+                eq: () => ({
+                  select: () => ({
+                    single: () =>
+                      Promise.resolve({
+                        data: {
+                          id: linkId,
+                          event_id: eventId,
+                          vendor_id: vendorId,
+                          status: "pending_quote",
+                          notes: payload.notes ?? null,
+                        },
+                        error: null,
+                      }),
+                  }),
+                }),
+              };
+            },
+          };
+        }
+        if (table === "audit_logs") {
+          return { insert: () => Promise.resolve({ error: null }) };
+        }
+        throw new Error(`Unexpected admin table: ${table}`);
+      },
+    };
+
+    const service = createSupabaseEventsService({
+      env: TEST_ENV,
+      logger,
+      authService,
+      adminSupabase: mockAdmin as unknown as TypedSupabaseClient,
+    });
+
+    await expect(
+      service.updateEvent({
+        id: eventId,
+        input: { clientId: clientB },
+        actor: makeAuth(),
+        userSupabase: mockUser as unknown as TypedSupabaseClient,
+        requestMeta: { ip: "127.0.0.1", userAgent: null, requestId: "req-1" },
+      }),
+    ).rejects.toMatchObject({ status: 422, code: ERROR_CODES.VALIDATION_ERROR });
+
+    const vendorResult = await service.updateEventVendor({
+      id: eventId,
+      vendorId,
+      input: { notes: "   " },
+      actor: makeAuth(),
+      requestMeta: { ip: "127.0.0.1", userAgent: null, requestId: "req-1" },
+    });
+    expect(capturedNotes).toBeNull();
+    expect(vendorResult.notes).toBeNull();
+  });
 });

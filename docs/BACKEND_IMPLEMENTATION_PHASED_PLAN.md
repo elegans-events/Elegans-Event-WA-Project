@@ -216,7 +216,7 @@ Phase 5: Security Hardening, Penetration/Load Testing & Production Cutover
   - `POST /api/clients` (`Admin only` or explicit `client:create`): Zod validates required fields + `notes` (`<= 400` chars), optimistic/duplicate email warning check, writes `audit_logs` + Admin notification (`New Client Created`).
   - `GET /api/clients/:id`: Single-roundtrip composite response matching `P38` (Admin) and `P40` (Coordinator):
     - `client` metadata + `related_enquiries[]` + `related_bookings[]` + `related_events[]`.
-    - **Admin:** Full `financial_overview` (`agreed_amount`, `total_paid`, `outstanding_balance`, `paid_percentage`) + `payment_history[]` (`RCP-...`).
+    - **Admin:** Full `financial_overview` (`agreed_amount`, `total_paid`, `outstanding_balance`, `paid_percentage`), deterministic `financialOverviewByCurrency[]` (sorted by `currency` for multi-currency clients), + `payment_history[]` (`RCP-...`).
     - **Coordinator:** `payment_history` omitted; `financial_overview` omitted unless `payment:read_summary` permission is granted (in which case only `deposit_status`, `paid_percentage`, `balance_due_date` are returned — zero raw currency figures).
   - `PATCH /api/clients/:id`:
     - Checks `expected_updated_at` (`409 STALE_RECORD` on conflict).
@@ -272,7 +272,7 @@ Phase 5: Security Hardening, Penetration/Load Testing & Production Cutover
       - **Enforced Transition Matrix:**
         - **Coordinator** (`has_booking_access`): Can advance `confirmed -> ready_for_setup -> in_progress` only! Attempting `cancelled`, `refunded`, `archived`, or `confirmed` returns `403 ADMIN_AUTHORIZATION_REQUIRED` (matching `P55` policy notice).
         - **Admin**: Full lifecycle transitions with validation (e.g., cannot jump to `refunded` if `net_paid == 0`).
-      - Appends `booking_timeline`, `notifications`, and `audit_logs`.
+      - Appends `booking_timeline`, `notifications`, `audit_logs`, and dispatches `sendBookingStatusEmail` (Resend) for client/coordinator status updates.
     - `POST /api/bookings/:id/notes` & `PATCH /api/bookings/:id/readiness`: Allows Admin & assigned Coordinators to log operational notes (`is_staff_note = true`) and toggle `COORDINATOR READINESS` items (`Venue layout approved`, `Florist vendor assigned`, `Final guest seating chart` on `P55`).
 - **Verification Gate:**
   - Public enquiry converts atomically to Client + Booking without duplicating client if email already exists (or links cleanly).
@@ -297,7 +297,8 @@ Phase 5: Security Hardening, Penetration/Load Testing & Production Cutover
     - **Admin:** Updates all fields + status.
     - **Coordinator** (`has_event_access` + `assigned_lead`/`co_lead`): Permitted edits only (operational description, guest/VIP notes, timing notes — blocked from changing `booking_id`, `client_id`, or `status = 'cancelled'`).
   - `POST /api/events/:id/staff` & `DELETE /api/events/:id/staff/:staffId` (`Admin only`): Calls `assign_staff_to_event` RPC with strict hard-reject overlap check + triggers Resend shift email.
-  - `PATCH /api/events/:id/vendors/:vendorId` (`Admin only`): Update vendor status (`pending_quote` -> `confirmed`) or unlink.
+  - `POST /api/events/:id/vendors`, `PATCH /api/events/:id/vendors/:vendorId`, `DELETE /api/events/:id/vendors/:vendorId` (`Admin only`): Link vendor (`409 VENDOR_ALREADY_LINKED` on duplicate), update vendor status (`pending_quote` -> `confirmed`) / normalized `notes`, or unlink vendor from the event.
+  - `DELETE /api/enquiries/:id`, `DELETE /api/events/:id`, `DELETE /api/tasks/:id` (`Admin only`): Soft delete (`deleted_at = now()`) with `audit_logs`.
 - **Verification Gate:**
   - **Concurrency Race Test:** Fire 5 parallel `POST /api/events/:id/staff` requests assigning `Sana Ahmed` to two overlapping events (`19 Dec 18:30–23:30` and `19 Dec 20:00–22:00`). Exactly 1 succeeds (`201`) and overlapping assignment fails atomically with `409 STAFF_SHIFT_OVERLAP` containing the conflicting event code.
 
@@ -332,7 +333,7 @@ Phase 5: Security Hardening, Penetration/Load Testing & Production Cutover
     3. If `payment_type IN ('deposit', 'additional_payment')` and `amount > remaining_balance`, aborts with `422 PAYMENT_EXCEEDS_BALANCE` (message includes exact remaining balance).
     4. If `payment_type = 'refund'` and `amount > net_paid`, aborts with `422 REFUND_EXCEEDS_PAID`.
     5. Validates currency matches booking currency (or converts/rejects mismatch with clear error).
-    6. Inserts immutable `payments` row (`PAY-NNNN`, `RCP-NNN`), appends `booking_timeline`, notifies Business Owner, writes `audit_logs`.
+    6. Inserts immutable `payments` row (`PAY-NNNN`, `RCP-NNN`), appends `booking_timeline`, notifies Business Owner, writes `audit_logs`, and optionally dispatches a Resend payment receipt email when `sendReceipt = true`.
   - `GET /api/payments/:id` & `GET /api/payments/:id/receipt`: Full payment breakdown (`P73`) + printable structured receipt payload (`RCP-...`, studio info, client, booking, payment ref, balance before/after).
   - `PATCH /api/payments/:id/notes` (`Admin only`): Allows updating *only* descriptive `notes` / `reference_number` with audit trail diff — `amount`, `payment_type`, `booking_id`, and `payment_date` remain immutable once posted (corrections use `refund` + new entry).
 - **Verification Gate:**
@@ -356,9 +357,9 @@ Phase 5: Security Hardening, Penetration/Load Testing & Production Cutover
   - `GET /api/notifications`: Filter (`all|unread|read`), returns `unread_count` + paginated items; for Coordinators, automatically masks/locks `target_url` (`is_restricted_archive = true`) if linked booking/event was archived or unassigned (`P63` Card #6!).
   - `PATCH /api/notifications/:id/read` (toggle read/unread) & `POST /api/notifications/read-all`.
   - **Trigger.dev v3/v4 Jobs (`backend/src/jobs/`):**
-    1. `daily-task-reminders.ts`: Scheduled `08:00` in `studio_settings.timezone`; queries staff with `notify_task_reminders = true` and `status = 'active'`, compiles overdue + due-today + due-tomorrow tasks, sends digest via Resend.
+    1. `daily-task-reminders.ts`: Runs on an hourly UTC cron gated by `studio_settings.timezone` (`08:00` local hour); queries staff with `notify_task_reminders = true` and `status = 'active'`, compiles overdue + due-today + due-tomorrow tasks, sends digest via Resend.
     2. `upcoming-shift-reminders.ts`: Scheduled hourly sweep checking `staff_assignments` starting in `24h` (idempotently marked `reminder_24h_sent_at`), sends Resend event briefing email (venue, arrival/teardown time, role, vendor leads).
-    3. `async-export-job.ts` (`POST /api/exports/:module`): Generates CSV (Clients, Enquiries/Bookings, Payments Ledger, Tasks, Staff Audit Report) or HTML-to-PDF Receipt/Event Summary (`P54` Print Details), uploads to private `exports` Supabase Storage bucket, returns short-lived signed URL (`15 min`), and emits an in-app notification when complete.
+    3. `async-export-job.ts` (`POST /api/exports/:module`): Generates CSV (Clients, Enquiries/Bookings, Payments Ledger, Tasks, Staff Audit Report) or binary `pdfkit` PDF Receipt/Event Summary (`P54` Print Details), uploads to private `exports` Supabase Storage bucket, returns short-lived signed URL (`15 min`), and emits an in-app notification when complete. Coordinator exports are strictly scoped to authorized records.
 - **Verification Gate:**
   - Realtime push verified on task assignment & booking status update.
   - Trigger.dev tasks verified idempotent (re-running hourly sweep never double-emails the same shift).
@@ -382,7 +383,7 @@ Phase 5: Security Hardening, Penetration/Load Testing & Production Cutover
 
 #### Milestone 5.2 — Performance Tuning, CI/CD & Production Infrastructure Cutover
 - **Deliverables:**
-  - GitHub Actions CI/CD pipeline: `typecheck` -> `lint` -> `supabase db lint` -> `vitest` (against ephemeral Supabase/Postgres) -> OpenAPI spec drift check (`packages/shared` synced) -> deploy `backend/` & Trigger.dev workers -> apply `supabase db push` to staging/prod.
+  - GitHub Actions CI/CD pipeline: `typecheck` -> `lint` -> `supabase db lint` -> `vitest` (including `RUN_DB_INTEGRATION_TESTS=true` against ephemeral Supabase/Postgres) -> OpenAPI spec drift check (`packages/shared` synced) -> deploy `backend/` & Trigger.dev workers -> apply `supabase db push` to staging/prod.
   - **Mandatory Production Database & Pooling Checklist (from DOCX Section 7.1):**
     - Runtime queries (`Drizzle`) connect via **Supabase Transaction Pooler (`:6543`, `prepare: false`)**; migrations run exclusively via Direct Session connection (`:5432`).
     - Upgrade Supabase project from Free Tier to **Supabase Pro** prior to client demo/launch (prevents 7-day inactivity auto-pause, enables daily automated backups & Point-in-Time Recovery).
@@ -397,17 +398,17 @@ Phase 5: Security Hardening, Penetration/Load Testing & Production Cutover
 
 | Route Group | Primary Endpoints | Auth / Role | Key Protections |
 | :--- | :--- | :--- | :--- |
-| **Public** | `POST /api/public/enquiries`, `GET /api/public/gallery` | Public | IP/email rate limit, honeypot, Turnstile hook, idempotency |
+| **Public & Gallery** | `POST /api/public/enquiries`, `GET /api/public/gallery`, `POST /api/gallery`, `POST /api/gallery/upload-url`, `PATCH /api/gallery/:id`, `DELETE /api/gallery/:id` | Public / **Admin** (mutations) | `UpstashRedisRateLimiter` (`RATE_LIMIT_REDIS_URL`) + in-memory fallback, honeypot, Turnstile verification, idempotency |
 | **Auth** | `GET /api/auth/me`, `POST /api/auth/forgot-password`, `POST /api/auth/complete-first-login`, `GET /api/auth/invite/:token`, `POST /api/auth/accept-invite`, `POST /api/auth/session/logout-all` | Mixed | Anti-enumeration, SHA-256 single-use invite token, strong password policy |
 | **Staff** | `GET/POST /api/staff`, `GET/PATCH /api/staff/:id`, `POST /api/staff/:id/resend-invite` | **Admin only** | Session revocation on suspend, last-admin guard, audit log |
-| **Settings** | `GET/PATCH /api/settings/me`, `POST /api/settings/me/avatar-upload-url`, `POST /api/settings/me/change-password`, `GET/PATCH /api/settings/studio` | Self / **Admin** (studio) | Allowlisted profile fields (`role_tier` immutable), current password check |
-| **Clients** | `GET/POST /api/clients`, `GET/PATCH/DELETE /api/clients/:id` | Admin / Scoped Coord (read + notes) | RLS client scope, optimistic concurrency, tiered financial redaction |
-| **Enquiries** | `GET/POST /api/enquiries`, `PATCH /api/enquiries/:id`, `POST /api/enquiries/:id/convert` | Admin / Scoped Coord | Atomic conversion RPC (`client` + `booking` + `timeline`), idempotency |
-| **Bookings** | `GET /api/bookings`, `GET/PATCH /api/bookings/:id`, `PATCH /api/bookings/:id/status`, `POST /api/bookings/:id/notes`, `PATCH /api/bookings/:id/readiness` | Admin / Scoped Coord | Role-gated status transitions (`ready_for_setup`/`in_progress` only for Coord) |
-| **Events** | `GET/POST /api/events`, `GET/PATCH /api/events/:id`, `POST/DELETE /api/events/:id/staff`, `POST/PATCH /api/events/:id/vendors` | Admin / Scoped Coord | `create_event_with_links` RPC, **GiST hard-reject overlap check** |
+| **Settings & Audit** | `GET/PATCH /api/settings/me`, `POST /api/settings/me/avatar-upload-url`, `POST /api/settings/me/change-password`, `GET/PATCH /api/settings/studio`, `GET /api/audit-logs` | Self / **Admin** (studio & audit) | Allowlisted profile fields (`role_tier` immutable), current password check |
+| **Clients** | `GET/POST /api/clients`, `GET/PATCH/DELETE /api/clients/:id` | Admin / Scoped Coord (read + notes) | RLS client scope, optimistic concurrency, tiered financial redaction + `financialOverviewByCurrency` |
+| **Enquiries** | `GET/POST /api/enquiries`, `PATCH/DELETE /api/enquiries/:id`, `POST /api/enquiries/:id/convert` | Admin / Scoped Coord | Atomic conversion RPC (`client` + `booking` + `timeline`), idempotency |
+| **Bookings** | `GET /api/bookings`, `GET/PATCH /api/bookings/:id`, `PATCH /api/bookings/:id/status`, `POST /api/bookings/:id/notes`, `PATCH /api/bookings/:id/readiness` | Admin / Scoped Coord | Role-gated status transitions (`ready_for_setup`/`in_progress` only for Coord), `sendBookingStatusEmail` |
+| **Events** | `GET/POST /api/events`, `GET/PATCH/DELETE /api/events/:id`, `POST/DELETE /api/events/:id/staff`, `POST/PATCH/DELETE /api/events/:id/vendors` | Admin / Scoped Coord | `create_event_with_links` RPC, **GiST hard-reject overlap check**, client-booking match |
 | **Vendors** | `GET/POST /api/vendors`, `GET/PATCH/DELETE /api/vendors/:id`, `POST /api/vendors/:id/events` | Admin / Scoped Coord (read) | Duplicate link guard, soft delete retention |
-| **Payments** | `GET /api/payments/summary`, `GET/POST /api/payments`, `GET /api/payments/:id`, `GET /api/payments/:id/receipt`, `PATCH /api/payments/:id/notes` | **Admin only** | Immutable append-only ledger, `FOR UPDATE` overpayment/refund guard |
-| **Tasks** | `GET/POST /api/tasks`, `GET/PATCH /api/tasks/:id`, `PATCH /api/tasks/:id/status` | Admin / Assigned Coord | Dynamic `is_overdue`, Coord restricted to `status` + `note` + checklist |
+| **Payments** | `GET /api/payments/summary`, `GET/POST /api/payments`, `GET /api/payments/:id`, `GET /api/payments/:id/receipt`, `PATCH /api/payments/:id/notes` | **Admin only** | Immutable append-only ledger, `FOR UPDATE` overpayment/refund guard, optional `sendReceipt` |
+| **Tasks** | `GET/POST /api/tasks`, `GET/PATCH/DELETE /api/tasks/:id`, `PATCH /api/tasks/:id/status` | Admin / Assigned Coord | Dynamic `is_overdue`, Coord restricted to `status` + `note` + checklist |
 | **Calendar & Dashboards** | `GET /api/calendar`, `GET /api/dashboard/admin`, `GET /api/dashboard/coordinator` | Role-scoped | Studio timezone bucketing, single-roundtrip composite DTOs |
 | **Notifications & Exports** | `GET /api/notifications`, `PATCH /api/notifications/:id/read`, `POST /api/notifications/read-all`, `POST /api/exports/:module` | Self / Admin (exports) | Realtime RLS (`recipient_id = auth.uid()`), archive PII redaction, signed URLs |
 
