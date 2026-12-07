@@ -106,6 +106,56 @@ const MIME_TO_EXT: Record<AvatarUploadUrlRequest["contentType"], string> = {
   "image/webp": "webp",
 };
 
+function parseStorageStatus(value: unknown): number | null {
+  if (typeof value === "number" && Number.isInteger(value)) {
+    return value;
+  }
+  if (typeof value === "string" && /^\d{3}$/.test(value.trim())) {
+    return Number.parseInt(value.trim(), 10);
+  }
+  return null;
+}
+
+function translateStorageUploadError(error: unknown): AppError {
+  if (error && typeof error === "object") {
+    const err = error as { status?: unknown; statusCode?: unknown };
+    const statusCode =
+      parseStorageStatus(err.statusCode) ?? parseStorageStatus(err.status);
+
+    if (statusCode === 403) {
+      return new AppError({
+        code: ERROR_CODES.FORBIDDEN_SCOPE,
+        status: 403,
+        message: "You do not have permission to upload this avatar.",
+        cause: error,
+      });
+    }
+    if (statusCode === 401) {
+      return new AppError({
+        code: ERROR_CODES.UNAUTHENTICATED,
+        status: 401,
+        message: "Authentication is required to upload avatars.",
+        cause: error,
+      });
+    }
+    if (statusCode === 400 || statusCode === 422) {
+      return new AppError({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        status: 422,
+        message: "Invalid avatar upload request.",
+        cause: error,
+      });
+    }
+  }
+
+  return new AppError({
+    code: ERROR_CODES.INTERNAL_ERROR,
+    status: 500,
+    message: "Unable to generate signed avatar upload URL.",
+    cause: error,
+  });
+}
+
 export function createSupabaseSettingsService(
   deps: AppDependencies,
 ): SettingsService {
@@ -120,21 +170,25 @@ export function createSupabaseSettingsService(
     return deps.adminSupabase;
   }
 
-  async function loadStudioRow(): Promise<StudioSettingsData> {
-    const admin = requireAdminClient();
-    const { data, error } = await admin
+  async function loadStudioRow(
+    client: TypedSupabaseClient = requireAdminClient(),
+  ): Promise<StudioSettingsData> {
+    const { data, error } = await client
       .from("studio_settings")
       .select("*")
       .eq("singleton_key", true)
       .single();
 
     if (error || !data) {
-      throw new AppError({
-        code: ERROR_CODES.INTERNAL_ERROR,
-        status: 500,
-        message: "Studio settings record was not found.",
-        cause: error,
-      });
+      throw (
+        translateDatabaseError(error) ??
+        new AppError({
+          code: ERROR_CODES.INTERNAL_ERROR,
+          status: 500,
+          message: "Studio settings record was not found.",
+          cause: error,
+        })
+      );
     }
 
     return {
@@ -196,7 +250,7 @@ export function createSupabaseSettingsService(
           .select("*")
           .eq("id", auth.userId)
           .single(),
-        loadStudioRow(),
+        loadStudioRow(userSupabase),
       ]);
 
       if (error || !row) {
@@ -275,12 +329,7 @@ export function createSupabaseSettingsService(
         .createSignedUploadUrl(storagePath, { upsert: true });
 
       if (error || !data) {
-        throw new AppError({
-          code: ERROR_CODES.INTERNAL_ERROR,
-          status: 500,
-          message: "Unable to generate signed avatar upload URL.",
-          cause: error,
-        });
+        throw translateStorageUploadError(error);
       }
 
       const { error: profileError } = await userSupabase
@@ -357,11 +406,11 @@ export function createSupabaseSettingsService(
       });
     },
 
-    getStudioSettings: loadStudioRow,
+    getStudioSettings: () => loadStudioRow(),
 
     async updateStudioSettings({ actor, input, requestMeta }) {
       const admin = requireAdminClient();
-      const current = await loadStudioRow();
+      const current = await loadStudioRow(admin);
 
       const updatePayload = {
         ...(input.studioName !== undefined

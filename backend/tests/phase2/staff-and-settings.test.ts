@@ -498,9 +498,11 @@ describe("Phase 2 Staff Management & Settings Routes", () => {
     };
 
     let userStaffSelectCalls = 0;
+    let userStudioSelectCalls = 0;
     let userStaffUpdateCalls = 0;
     let userStorageSignedUrlCalls = 0;
     let adminStaffSelectCalls = 0;
+    let adminStudioSelectCalls = 0;
     let adminStaffUpdateCalls = 0;
     let adminStorageCalls = 0;
     const userStorageBuckets: string[] = [];
@@ -515,11 +517,30 @@ describe("Phase 2 Staff Management & Settings Routes", () => {
       from: (table: string) => {
         if (table === "studio_settings") {
           return {
-            select: () => ({
-              eq: () => ({
-                single: () => Promise.resolve({ data: studioRow, error: null }),
-              }),
-            }),
+            select: () => {
+              adminStudioSelectCalls += 1;
+              return {
+                eq: () => ({
+                  single: () => Promise.resolve({ data: studioRow, error: null }),
+                }),
+              };
+            },
+          };
+        }
+        if (table === "studio_settings") {
+          return {
+            select: () => {
+              userStudioSelectCalls += 1;
+              return {
+                eq: (col: string, val: boolean) => ({
+                  single: () => {
+                    expect(col).toBe("singleton_key");
+                    expect(val).toBe(true);
+                    return Promise.resolve({ data: studioRow, error: null });
+                  },
+                }),
+              };
+            },
           };
         }
         if (table === "staff_profiles") {
@@ -576,6 +597,22 @@ describe("Phase 2 Staff Management & Settings Routes", () => {
 
     const mockUserSupabase = {
       from: (table: string) => {
+        if (table === "studio_settings") {
+          return {
+            select: () => {
+              userStudioSelectCalls += 1;
+              return {
+                eq: (col: string, val: boolean) => ({
+                  single: () => {
+                    expect(col).toBe("singleton_key");
+                    expect(val).toBe(true);
+                    return Promise.resolve({ data: studioRow, error: null });
+                  },
+                }),
+              };
+            },
+          };
+        }
         if (table === "staff_profiles") {
           return {
             select: () => {
@@ -649,7 +686,22 @@ describe("Phase 2 Staff Management & Settings Routes", () => {
     expect(settings.studio.defaultCurrency).toBe("PKR");
     expect(settings.session.currentIp).toBe("203.0.113.10");
     expect(userStaffSelectCalls).toBe(1);
+    expect(userStudioSelectCalls).toBe(1);
     expect(adminStaffSelectCalls).toBe(0);
+    expect(adminStudioSelectCalls).toBe(0);
+
+    const svcWithoutAdmin = createSupabaseSettingsService({
+      env: TEST_ENV,
+      logger: createLogger("silent", "test"),
+    });
+    const settingsWithoutAdmin = await svcWithoutAdmin.getMySettings({
+      auth: coord,
+      userSupabase: mockUserSupabase,
+      currentIp: "203.0.113.10",
+    });
+    expect(settingsWithoutAdmin.studio.defaultCurrency).toBe("PKR");
+    expect(userStaffSelectCalls).toBe(2);
+    expect(userStudioSelectCalls).toBe(2);
 
     const updatedProfile = await svc.updateMyProfile({
       auth: coord,
@@ -661,6 +713,10 @@ describe("Phase 2 Staff Management & Settings Routes", () => {
     expect(updatedProfile.fullName).toBe("Sana Updated");
     expect(updatedProfile.notifyPaymentAlerts).toBe(true);
     expect(userStaffUpdateCalls).toBe(1);
+    expect(userUpdatedPayloads[0]).toEqual({
+      full_name: "Sana Updated",
+      notify_payment_alerts: true,
+    });
     expect(adminStaffUpdateCalls).toBe(0);
     expect(auditLogs).toHaveLength(1);
     expect(auditLogs[0]).toMatchObject({
@@ -691,6 +747,180 @@ describe("Phase 2 Staff Management & Settings Routes", () => {
     });
     expect(adminStaffUpdateCalls).toBe(0);
     expect(adminStorageCalls).toBe(0);
+
+    const fullProfileUpdate = await svc.updateMyProfile({
+      auth: coord,
+      userSupabase: mockUserSupabase,
+      input: {
+        fullName: "Sana Full",
+        phone: "+92 300 9998887",
+        notifyBookingUpdates: false,
+        notifyPaymentAlerts: false,
+        notifyTaskReminders: false,
+      },
+      requestMeta: { ip: "127.0.0.1", userAgent: "Vitest", requestId: "req-2" },
+    });
+
+    expect(fullProfileUpdate.phone).toBe("+92 300 9998887");
+    expect(fullProfileUpdate.notifyBookingUpdates).toBe(false);
+    expect(fullProfileUpdate.notifyTaskReminders).toBe(false);
+    expect(userUpdatedPayloads[2]).toEqual({
+      full_name: "Sana Full",
+      phone: "+92 300 9998887",
+      notify_booking_updates: false,
+      notify_payment_alerts: false,
+      notify_task_reminders: false,
+    });
+  });
+
+  it("translates storage 401/403/400/422/500 errors cleanly in createAvatarUploadUrl", async () => {
+    const coord = makeAuthContext({
+      userId: "22222222-2222-4222-8222-222222222222",
+      accessToken: "coord-token",
+      staffCode: "STF-002",
+      email: "sana@elegansevents.pk",
+      fullName: "Sana Ahmed",
+      roleTier: "coordinator",
+      permissions: [...DEFAULT_COORDINATOR_PERMISSIONS],
+    });
+
+    let nextStorageResponse: {
+      data: { signedUrl: string } | null;
+      error: {
+        status?: number;
+        statusCode?: string | number;
+        message: string;
+      } | null;
+    } = {
+      data: null,
+      error: {
+        statusCode: "403",
+        message: "new row violates row-level security policy",
+      },
+    };
+
+    const mockUserSupabase = {
+      from: () => ({
+        update: () => ({
+          eq: () => Promise.resolve({ error: null }),
+        }),
+      }),
+      storage: {
+        from: () => ({
+          createSignedUploadUrl: () => Promise.resolve(nextStorageResponse),
+        }),
+      },
+    } as unknown as TypedSupabaseClient;
+
+    const svc = createSupabaseSettingsService({
+      env: TEST_ENV,
+      logger: createLogger("silent", "test"),
+    });
+
+    await expect(
+      svc.createAvatarUploadUrl({
+        auth: coord,
+        userSupabase: mockUserSupabase,
+        input: { contentType: "image/png", fileSizeBytes: 512 },
+      }),
+    ).rejects.toMatchObject({
+      status: 403,
+      code: ERROR_CODES.FORBIDDEN_SCOPE,
+    });
+
+    nextStorageResponse = {
+      data: null,
+      error: {
+        status: 400,
+        statusCode: "403",
+        message: "new row violates row-level security policy",
+      },
+    };
+    await expect(
+      svc.createAvatarUploadUrl({
+        auth: coord,
+        userSupabase: mockUserSupabase,
+        input: { contentType: "image/png", fileSizeBytes: 512 },
+      }),
+    ).rejects.toMatchObject({
+      status: 403,
+      code: ERROR_CODES.FORBIDDEN_SCOPE,
+    });
+
+    nextStorageResponse = {
+      data: null,
+      error: { status: 401, message: "JWT expired" },
+    };
+    await expect(
+      svc.createAvatarUploadUrl({
+        auth: coord,
+        userSupabase: mockUserSupabase,
+        input: { contentType: "image/png", fileSizeBytes: 512 },
+      }),
+    ).rejects.toMatchObject({
+      status: 401,
+      code: ERROR_CODES.UNAUTHENTICATED,
+    });
+
+    nextStorageResponse = {
+      data: null,
+      error: { status: 400, message: "Invalid avatar upload path" },
+    };
+    await expect(
+      svc.createAvatarUploadUrl({
+        auth: coord,
+        userSupabase: mockUserSupabase,
+        input: { contentType: "image/png", fileSizeBytes: 512 },
+      }),
+    ).rejects.toMatchObject({
+      status: 422,
+      code: ERROR_CODES.VALIDATION_ERROR,
+    });
+
+    nextStorageResponse = {
+      data: null,
+      error: { statusCode: "422", message: "Invalid mime type" },
+    };
+    await expect(
+      svc.createAvatarUploadUrl({
+        auth: coord,
+        userSupabase: mockUserSupabase,
+        input: { contentType: "image/png", fileSizeBytes: 512 },
+      }),
+    ).rejects.toMatchObject({
+      status: 422,
+      code: ERROR_CODES.VALIDATION_ERROR,
+    });
+
+    nextStorageResponse = {
+      data: null,
+      error: { status: 500, message: "Storage offline" },
+    };
+    await expect(
+      svc.createAvatarUploadUrl({
+        auth: coord,
+        userSupabase: mockUserSupabase,
+        input: { contentType: "image/png", fileSizeBytes: 512 },
+      }),
+    ).rejects.toMatchObject({
+      status: 500,
+      code: ERROR_CODES.INTERNAL_ERROR,
+    });
+
+    nextStorageResponse = {
+      data: null,
+      error: null,
+    };
+    await expect(
+      svc.createAvatarUploadUrl({
+        auth: coord,
+        userSupabase: mockUserSupabase,
+        input: { contentType: "image/png", fileSizeBytes: 512 },
+      }),
+    ).rejects.toMatchObject({
+      status: 500,
+      code: ERROR_CODES.INTERNAL_ERROR,
+    });
   });
 
   it("handles staff_profiles.avatar_url update errors cleanly in createAvatarUploadUrl", async () => {
@@ -728,6 +958,22 @@ describe("Phase 2 Staff Management & Settings Routes", () => {
 
     const mockUserSupabase = {
       from: (table: string) => {
+        if (table === "studio_settings") {
+          return {
+            select: () => {
+              userStudioSelectCalls += 1;
+              return {
+                eq: (col: string, val: boolean) => ({
+                  single: () => {
+                    expect(col).toBe("singleton_key");
+                    expect(val).toBe(true);
+                    return Promise.resolve({ data: studioRow, error: null });
+                  },
+                }),
+              };
+            },
+          };
+        }
         if (table === "staff_profiles") {
           return {
             update: () => ({
