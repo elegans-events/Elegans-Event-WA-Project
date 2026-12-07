@@ -618,11 +618,87 @@ export function createSupabaseBookingsService(
         toStatus?: string;
       };
 
+      const resolvedBookingId = payload.bookingId ?? id;
+      const fromStatus = payload.fromStatus ?? "";
+      const toStatus = payload.toStatus ?? input.status;
+
+      const MAJOR_STATUS_EMAIL_TARGETS = new Set([
+        "confirmed",
+        "completed",
+        "cancelled",
+        "refunded",
+      ]);
+
+      if (
+        MAJOR_STATUS_EMAIL_TARGETS.has(toStatus) &&
+        deps.emailSender?.sendBookingStatusEmail
+      ) {
+        try {
+          const { data: booking } = await admin
+            .from("bookings")
+            .select("booking_code, title, client_id, assigned_coordinator_id")
+            .eq("id", resolvedBookingId)
+            .maybeSingle();
+
+          if (booking) {
+            const [{ data: client }, { data: coordinator }] = await Promise.all([
+              admin
+                .from("clients")
+                .select("full_name, email")
+                .eq("id", booking.client_id)
+                .maybeSingle(),
+              booking.assigned_coordinator_id
+                ? admin
+                    .from("staff_profiles")
+                    .select("email, notify_booking_updates, status, deleted_at")
+                    .eq("id", booking.assigned_coordinator_id)
+                    .maybeSingle()
+                : Promise.resolve({ data: null }),
+            ]);
+
+            const recipients: string[] = [];
+            if (client?.email) {
+              recipients.push(client.email);
+            }
+            if (
+              coordinator &&
+              coordinator.deleted_at === null &&
+              coordinator.status === "active" &&
+              coordinator.notify_booking_updates &&
+              coordinator.email &&
+              !recipients.includes(coordinator.email)
+            ) {
+              recipients.push(coordinator.email);
+            }
+
+            if (recipients.length > 0) {
+              const primaryOrigin =
+                deps.env.FRONTEND_ORIGIN[0] ?? "http://localhost:3000";
+              await deps.emailSender.sendBookingStatusEmail({
+                to: recipients,
+                recipientName: client?.full_name ?? "Client",
+                bookingCode: booking.booking_code,
+                bookingTitle: booking.title,
+                fromStatus,
+                toStatus,
+                note: input.note ?? null,
+                portalUrl: `${primaryOrigin.replace(/\/+$/, "")}/bookings/${resolvedBookingId}`,
+              });
+            }
+          }
+        } catch (emailErr) {
+          deps.logger.warn(
+            { err: emailErr, bookingId: resolvedBookingId, toStatus },
+            "Booking status transitioned cleanly, but status email dispatch threw",
+          );
+        }
+      }
+
       return {
         ok: true,
-        bookingId: payload.bookingId ?? id,
-        fromStatus: payload.fromStatus ?? "",
-        toStatus: payload.toStatus ?? input.status,
+        bookingId: resolvedBookingId,
+        fromStatus,
+        toStatus,
       };
     },
 

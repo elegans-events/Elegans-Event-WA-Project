@@ -10,9 +10,12 @@ import { parseEnv } from "../../src/env.js";
 import { projectFinancialView } from "../../src/lib/financial-visibility.js";
 import { createLogger } from "../../src/lib/logger.js";
 import { InMemoryRateLimiter } from "../../src/lib/rate-limit.js";
+import type { EmailSender } from "../../src/lib/resend.js";
+import type { TypedSupabaseClient } from "../../src/lib/supabase.js";
 import {
   type BookingsService,
   createBookingsRouter,
+  createSupabaseBookingsService,
 } from "../../src/routes/bookings.js";
 import {
   createEnquiriesRouter,
@@ -465,5 +468,180 @@ describe("Phase 3: Public Website, Enquiries & Bookings", () => {
     expect(hidden.financialVisibility).toBe("hidden");
     expect(hidden.financialOverview).toBeNull();
     expect(hidden.paymentSummary).toBeNull();
+  });
+
+  it("translates zero-paid refund rejection (P0001) to 422 INVALID_STATUS_TRANSITION", async () => {
+    const sendBookingStatusEmail = vi.fn().mockResolvedValue(undefined);
+    const mockAdmin = {
+      rpc: () =>
+        Promise.resolve({
+          data: null,
+          error: {
+            code: "P0001",
+            message:
+              "INVALID_STATUS_TRANSITION: Cannot mark a booking with zero net paid as refunded",
+          },
+        }),
+    } as unknown as TypedSupabaseClient;
+
+    const svc = createSupabaseBookingsService({
+      env: TEST_ENV,
+      logger: createLogger("silent", "test"),
+      adminSupabase: mockAdmin,
+      emailSender: { sendBookingStatusEmail } as unknown as EmailSender,
+    });
+
+    await expect(
+      svc.updateBookingStatus({
+        id: "bbbb0000-0000-4000-8000-000000000001",
+        input: { status: "refunded" },
+        actor: makeAuth(),
+      }),
+    ).rejects.toMatchObject({
+      status: 422,
+      code: ERROR_CODES.INVALID_STATUS_TRANSITION,
+    });
+    expect(sendBookingStatusEmail).not.toHaveBeenCalled();
+  });
+
+  it("dispatches booking status email on major transitions, skips minor transitions, and swallows email errors", async () => {
+    const bookingId = "bbbb0000-0000-4000-8000-000000000002";
+    const clientId = "dddd0000-0000-4000-8000-000000000001";
+    const coordId = "22222222-2222-4222-8222-222222222222";
+
+    let coordinatorNotifyEnabled = true;
+    let nextRpcTransition = {
+      bookingId,
+      fromStatus: "awaiting_deposit",
+      toStatus: "confirmed",
+    };
+
+    const mockAdmin = {
+      rpc: () => Promise.resolve({ data: nextRpcTransition, error: null }),
+      from: (table: string) => {
+        if (table === "bookings") {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: () =>
+                  Promise.resolve({
+                    data: {
+                      booking_code: "BK-2026-042",
+                      title: "Mehendi & Barat",
+                      client_id: clientId,
+                      assigned_coordinator_id: coordId,
+                    },
+                    error: null,
+                  }),
+              }),
+            }),
+          };
+        }
+        if (table === "clients") {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: () =>
+                  Promise.resolve({
+                    data: {
+                      full_name: "Zara Malik",
+                      email: "zara@example.com",
+                    },
+                    error: null,
+                  }),
+              }),
+            }),
+          };
+        }
+        if (table === "staff_profiles") {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: () =>
+                  Promise.resolve({
+                    data: {
+                      email: "sana@elegansevents.pk",
+                      notify_booking_updates: coordinatorNotifyEnabled,
+                      status: "active",
+                      deleted_at: null,
+                    },
+                    error: null,
+                  }),
+              }),
+            }),
+          };
+        }
+        return {};
+      },
+    } as unknown as TypedSupabaseClient;
+
+    const sendBookingStatusEmail = vi.fn().mockResolvedValue(undefined);
+    const svc = createSupabaseBookingsService({
+      env: TEST_ENV,
+      logger: createLogger("silent", "test"),
+      adminSupabase: mockAdmin,
+      emailSender: { sendBookingStatusEmail } as unknown as EmailSender,
+    });
+
+    // Major transition (confirmed) -> sends to client + coordinator
+    const confirmed = await svc.updateBookingStatus({
+      id: bookingId,
+      input: { status: "confirmed", note: "Deposit cleared" },
+      actor: makeAuth(),
+    });
+    expect(confirmed).toEqual({
+      ok: true,
+      bookingId,
+      fromStatus: "awaiting_deposit",
+      toStatus: "confirmed",
+    });
+    expect(sendBookingStatusEmail).toHaveBeenCalledTimes(1);
+    expect(sendBookingStatusEmail).toHaveBeenCalledWith({
+      to: ["zara@example.com", "sana@elegansevents.pk"],
+      recipientName: "Zara Malik",
+      bookingCode: "BK-2026-042",
+      bookingTitle: "Mehendi & Barat",
+      fromStatus: "awaiting_deposit",
+      toStatus: "confirmed",
+      note: "Deposit cleared",
+      portalUrl: "http://localhost:3000/bookings/bbbb0000-0000-4000-8000-000000000002",
+    });
+
+    // Minor operational transition (ready_for_setup) -> skips email dispatch
+    sendBookingStatusEmail.mockClear();
+    nextRpcTransition = {
+      bookingId,
+      fromStatus: "confirmed",
+      toStatus: "ready_for_setup",
+    };
+    await svc.updateBookingStatus({
+      id: bookingId,
+      input: { status: "ready_for_setup" },
+      actor: makeAuth(),
+    });
+    expect(sendBookingStatusEmail).not.toHaveBeenCalled();
+
+    // Respects notify_booking_updates = false & swallows transport errors non-fatally
+    coordinatorNotifyEnabled = false;
+    nextRpcTransition = {
+      bookingId,
+      fromStatus: "ready_for_setup",
+      toStatus: "completed",
+    };
+    sendBookingStatusEmail.mockRejectedValueOnce(new Error("Resend 503"));
+
+    const completed = await svc.updateBookingStatus({
+      id: bookingId,
+      input: { status: "completed" },
+      actor: makeAuth(),
+    });
+    expect(completed.toStatus).toBe("completed");
+    expect(sendBookingStatusEmail).toHaveBeenCalledTimes(1);
+    expect(sendBookingStatusEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: ["zara@example.com"],
+        toStatus: "completed",
+      }),
+    );
   });
 });

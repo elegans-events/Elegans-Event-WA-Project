@@ -76,6 +76,17 @@ export interface ShiftReminderEmailPayload {
   portalUrl: string;
 }
 
+export interface BookingStatusEmailPayload {
+  to: string[];
+  recipientName: string;
+  bookingCode: string;
+  bookingTitle: string;
+  fromStatus: string;
+  toStatus: string;
+  note: string | null;
+  portalUrl: string;
+}
+
 export interface EmailSender {
   sendStaffInviteEmail(payload: StaffInviteEmailPayload): Promise<void>;
   sendPublicEnquiryAcknowledgement?(
@@ -87,6 +98,7 @@ export interface EmailSender {
   ): Promise<void>;
   sendTaskDigestEmail?(payload: TaskDigestEmailPayload): Promise<void>;
   sendShiftReminderEmail?(payload: ShiftReminderEmailPayload): Promise<void>;
+  sendBookingStatusEmail?(payload: BookingStatusEmailPayload): Promise<void>;
 }
 
 function escapeHtml(raw: string): string {
@@ -469,6 +481,80 @@ export function createResendEmailSender(
         logger.error(
           { err: error, to: maskEmail(payload.to), eventCode: payload.eventCode },
           "Failed to send 24h shift reminder email via Resend",
+        );
+      }
+    },
+
+    async sendBookingStatusEmail(
+      payload: BookingStatusEmailPayload,
+    ): Promise<void> {
+      if (payload.to.length === 0) return;
+
+      if (!client) {
+        logger.info(
+          {
+            to: payload.to.map(maskEmail),
+            bookingCode: payload.bookingCode,
+            toStatus: payload.toStatus,
+          },
+          "RESEND_API_KEY not configured; skipping booking status email",
+        );
+        return;
+      }
+
+      const safeRecipient = escapeHtml(payload.recipientName);
+      const safeCode = escapeHtml(payload.bookingCode);
+      const safeTitle = escapeHtml(payload.bookingTitle);
+      const safeFrom = escapeHtml(payload.fromStatus.replaceAll("_", " "));
+      const safeTo = escapeHtml(payload.toStatus.replaceAll("_", " "));
+      const safeNote = payload.note ? escapeHtml(payload.note) : null;
+      const safeUrl = escapeHtml(payload.portalUrl);
+
+      const noteHtml = safeNote
+        ? `<p style="margin:12px 0; padding:12px 16px; background:#FBF8F3; border-left:3px solid #D4A392;"><strong>Note:</strong> ${safeNote}</p>`
+        : "";
+
+      const html = `
+        <div style="font-family: Georgia, serif; background:#FBF8F3; padding:32px; color:#181211;">
+          <div style="max-width:560px; margin:0 auto; background:#FFFFFF; border:1px solid #EDE6DF; border-radius:12px; overflow:hidden;">
+            <div style="background:#181211; color:#FBF8F3; padding:24px 32px;">
+              <div style="font-size:11px; letter-spacing:2px; color:#D4A392; text-transform:uppercase;">ÉLÉGANS EVENTS STUDIO</div>
+              <h1 style="margin:8px 0 0; font-size:22px; font-weight:600;">Booking Status Update: ${safeCode}</h1>
+            </div>
+            <div style="padding:28px 32px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; line-height:1.6; color:#332A27;">
+              <p>Hello ${safeRecipient},</p>
+              <p>Your booking <strong>${safeTitle}</strong> (${safeCode}) has transitioned from <strong>${safeFrom}</strong> to <strong>${safeTo}</strong>.</p>
+              ${noteHtml}
+              <p style="margin-top:20px;"><a href="${safeUrl}" style="display:inline-block; background:#181211; color:#FBF8F3; padding:10px 18px; text-decoration:none; border-radius:6px; font-weight:600;">View Booking Details</a></p>
+            </div>
+          </div>
+        </div>
+      `;
+
+      const text = [
+        `Hello ${payload.recipientName},`,
+        `Booking ${payload.bookingTitle} (${payload.bookingCode}) status changed from ${payload.fromStatus.replaceAll("_", " ")} to ${payload.toStatus.replaceAll("_", " ")}.`,
+        ...(payload.note ? [`Note: ${payload.note}`] : []),
+        `View Booking Details: ${payload.portalUrl}`,
+      ].join("\n\n");
+
+      const { error } = await client.emails.send({
+        from: env.RESEND_FROM_EMAIL,
+        to: payload.to,
+        subject: `Booking ${payload.bookingCode} — ${payload.toStatus.replaceAll("_", " ")}`,
+        html,
+        text,
+      });
+
+      if (error) {
+        logger.error(
+          {
+            err: error,
+            to: payload.to.map(maskEmail),
+            bookingCode: payload.bookingCode,
+            toStatus: payload.toStatus,
+          },
+          "Failed to send booking status email via Resend",
         );
       }
     },
