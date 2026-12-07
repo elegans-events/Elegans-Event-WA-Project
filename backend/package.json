@@ -11,18 +11,20 @@
     "openapi:generate": "tsx src/scripts/generate-openapi.ts",
     "openapi:check": "tsx src/scripts/generate-openapi.ts --check",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "sentry:sourcemaps": "sentry sourcemap inject dist && sentry sourcemap upload dist"
   },
   "dependencies": {
     "@elegans/shared": "*",
     "@hono/node-server": "^1.19.9",
     "@hono/zod-openapi": "^1.6.3",
-    "@sentry/node": "^10.27.0",
+    "@sentry/node": "^11.23.0",
     "@supabase/supabase-js": "^2.120.0",
     "@trigger.dev/sdk": "^4.9.1",
     "dotenv": "^17.2.3",
     "drizzle-orm": "^0.45.0",
     "hono": "^4.13.23",
+    "pdfkit": "^0.21.0",
     "pino": "^10.4.0",
     "postgres": "^3.4.7",
     "resend": "^6.41.0",
@@ -30,6 +32,7 @@
   },
   "devDependencies": {
     "@types/node": "^24.10.1",
+    "@types/pdfkit": "^0.17.7",
     "drizzle-kit": "^0.31.7",
     "tsx": "^4.21.0",
     "typescript": "^5.9.3",

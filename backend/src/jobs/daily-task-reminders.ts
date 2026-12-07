@@ -6,22 +6,58 @@ import {
   type JobRuntimeDependencies,
 } from "./runtime.js";
 
+const DEFAULT_STUDIO_TIMEZONE = "Asia/Karachi";
+
+function resolveValidTimezone(rawTimezone: string | null | undefined): string {
+  const candidate = rawTimezone?.trim() || DEFAULT_STUDIO_TIMEZONE;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: candidate });
+    return candidate;
+  } catch {
+    return DEFAULT_STUDIO_TIMEZONE;
+  }
+}
+
+export function getLocalHourInTimezone(date: Date, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    hour: "2-digit",
+    hour12: false,
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const hourStr = parts.find((p) => p.type === "hour")?.value ?? "0";
+  const parsed = Number.parseInt(hourStr, 10);
+  return Number.isNaN(parsed) ? 0 : parsed === 24 ? 0 : parsed;
+}
+
 export async function runDailyTaskReminders(
   deps: Pick<
     JobRuntimeDependencies,
     "env" | "logger" | "adminSupabase" | "emailSender"
   >,
   now: Date = new Date(),
+  options?: { respectStudioLocalHour8?: boolean },
 ): Promise<{ processedStaff: number; emailsSent: number }> {
   const { adminSupabase, emailSender, env, logger } = deps;
 
-  const [{ data: studio }, { data: staffRows }, { data: openTasks }, { data: events }] =
+  const { data: studio } = await adminSupabase
+    .from("studio_settings")
+    .select("studio_name, timezone")
+    .eq("singleton_key", true)
+    .maybeSingle();
+
+  const timezone = resolveValidTimezone(studio?.timezone);
+  const studioName = studio?.studio_name ?? "Élégans Events";
+
+  if (options?.respectStudioLocalHour8) {
+    const localHour = getLocalHourInTimezone(now, timezone);
+    if (localHour !== 8) {
+      return { processedStaff: 0, emailsSent: 0 };
+    }
+  }
+
+  const [{ data: staffRows }, { data: openTasks }, { data: events }] =
     await Promise.all([
-      adminSupabase
-        .from("studio_settings")
-        .select("studio_name, timezone")
-        .eq("singleton_key", true)
-        .maybeSingle(),
       adminSupabase
         .from("staff_profiles")
         .select("id, email, full_name")
@@ -38,9 +74,6 @@ export async function runDailyTaskReminders(
         .select("id, title")
         .is("deleted_at", null),
     ]);
-
-  const timezone = studio?.timezone ?? "Asia/Karachi";
-  const studioName = studio?.studio_name ?? "Élégans Events";
   const todayYmd = formatDateInTimezone(now, timezone);
   const tomorrowYmd = addDaysToYmd(todayYmd, 1);
   const nowMs = now.getTime();
@@ -112,11 +145,13 @@ export async function runDailyTaskReminders(
 export const dailyTaskRemindersTask = schedules.task({
   id: "daily-task-reminders",
   cron: {
-    pattern: "0 8 * * *",
-    timezone: "Asia/Karachi",
+    pattern: "0 * * * *",
+    timezone: "UTC",
   },
   run: async () => {
     const deps = createJobRuntimeDependencies();
-    return runDailyTaskReminders(deps);
+    return runDailyTaskReminders(deps, new Date(), {
+      respectStudioLocalHour8: true,
+    });
   },
 });

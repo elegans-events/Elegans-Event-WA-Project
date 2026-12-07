@@ -10,6 +10,7 @@ import { parseEnv } from "../../src/env.js";
 import {
   buildCsvContent,
   neutralizeCsvCell,
+  renderPrintablePdfBuffer,
   resolveCoordinatorExportScope,
   runAsyncExportJob,
 } from "../../src/jobs/async-export-job.js";
@@ -818,7 +819,10 @@ describe("Phase 4: Trigger.dev Jobs, Idempotency & Exports RBAC", () => {
       requestMeta: { ip: "127.0.0.1", userAgent: "vitest", requestId: "req-3" },
     });
     expect(allowedDirect.status).toBe("completed");
-    expect(uploads.get(allowedDirect.storagePath!)).toContain("Directly Assigned Event");
+    expect(allowedDirect.storagePath).toMatch(/\.pdf$/);
+    expect(uploads.get(allowedDirect.storagePath!)?.startsWith("%PDF-")).toBe(
+      true,
+    );
   });
 
   it("scopes coordinator bulk exports (clients, bookings, events, enquiries) to assigned records and excludes archived bookings", async () => {
@@ -1343,5 +1347,267 @@ describe("Phase 4: Trigger.dev Jobs, Idempotency & Exports RBAC", () => {
     expect(clientsJobRes.status).toBe("failed");
     expect(clientsJobRes.rowCount).toBe(0);
     expect(clientsJobRes.errorMessage).toContain("clients query failed");
+  });
+
+  it("generates a real application/pdf document starting with %PDF- for receipt exports", async () => {
+    const buf = await renderPrintablePdfBuffer({
+      title: "Official Payment Receipt — RCP-2041",
+      subtitle: "Payment PAY-2041 · Dated 2026-12-01",
+      rows: [{ label: "Amount", value: "PKR 250000.00" }],
+      sectionTitle: "Line Items",
+      items: [{ col1: "1", col2: "Stage Decor", col3: "PKR 250000.00" }],
+    });
+    expect(Buffer.from(buf).subarray(0, 5).toString("ascii")).toBe("%PDF-");
+
+    const logger = createLogger("silent", "test");
+    const adminId = "11111111-1111-4111-8111-111111111111";
+    const paymentId = "99999999-9999-4999-8999-999999999999";
+    const uploadedMeta: Array<{
+      path: string;
+      bytes: Uint8Array;
+      contentType?: string;
+    }> = [];
+
+    const mockSupabase = {
+      from: (table: string) => {
+        if (table === "export_jobs") {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: () =>
+                  Promise.resolve({
+                    data: {
+                      id: "job-pdf-receipt",
+                      export_code: "EXP-PDF1",
+                      requested_by: adminId,
+                      module: "receipt",
+                      format: "html_pdf",
+                      filters: { recordId: paymentId },
+                      status: "queued",
+                    },
+                    error: null,
+                  }),
+              }),
+            }),
+            update: () => ({
+              eq: () => Promise.resolve({ error: null }),
+            }),
+          };
+        }
+        if (table === "staff_profiles") {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: () =>
+                  Promise.resolve({
+                    data: {
+                      id: adminId,
+                      role_tier: "admin",
+                      status: "active",
+                      deleted_at: null,
+                    },
+                    error: null,
+                  }),
+              }),
+            }),
+          };
+        }
+        if (table === "payments") {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: () =>
+                  Promise.resolve({
+                    data: {
+                      id: paymentId,
+                      payment_code: "PAY-2041",
+                      receipt_code: "RCP-2041",
+                      payment_type: "deposit",
+                      payment_method: "bank_transfer",
+                      currency: "PKR",
+                      amount: "250000.00",
+                      payment_date: "2026-12-01",
+                      reference_number: "TRX-991",
+                      notes: "Initial deposit",
+                    },
+                    error: null,
+                  }),
+              }),
+            }),
+          };
+        }
+        if (table === "notifications") {
+          return {
+            insert: () => Promise.resolve({ error: null }),
+          };
+        }
+        throw new Error(`Unexpected table: ${table}`);
+      },
+      storage: {
+        from: () => ({
+          upload: (
+            path: string,
+            bytes: Uint8Array,
+            opts?: { contentType?: string },
+          ) => {
+            uploadedMeta.push({ path, bytes, contentType: opts?.contentType });
+            return Promise.resolve({ error: null });
+          },
+          createSignedUrl: (path: string) =>
+            Promise.resolve({
+              data: { signedUrl: `https://example.supabase.co/signed/${path}` },
+              error: null,
+            }),
+        }),
+      },
+    } as unknown as TypedSupabaseClient;
+
+    const jobResult = await runAsyncExportJob({
+      exportJobId: "job-pdf-receipt",
+      deps: { adminSupabase: mockSupabase, logger },
+    });
+
+    expect(jobResult.status).toBe("completed");
+    expect(jobResult.storagePath).toBe(`${adminId}/EXP-PDF1.pdf`);
+    expect(uploadedMeta).toHaveLength(1);
+    expect(uploadedMeta[0]?.contentType).toBe("application/pdf");
+    expect(
+      Buffer.from(uploadedMeta[0]!.bytes).subarray(0, 5).toString("ascii"),
+    ).toBe("%PDF-");
+  });
+
+  it("gates daily task reminders to 08:00 in studio_settings.timezone and falls back on invalid timezone", async () => {
+    const logger = createLogger("silent", "test");
+    const staffId = "cccccccc-0000-4000-8000-000000000001";
+    const eventId = "bbbbbbbb-0000-4000-8000-000000000001";
+
+    const buildMockAdmin = (timezone: string | null) =>
+      ({
+        from: (table: string) => {
+          if (table === "studio_settings") {
+            const b = {
+              select: () => b,
+              eq: () => b,
+              maybeSingle: () =>
+                Promise.resolve({
+                  data: {
+                    studio_name: "Élégans Events",
+                    timezone,
+                  },
+                  error: null,
+                }),
+            };
+            return b;
+          }
+          if (table === "staff_profiles") {
+            const b = {
+              select: () => b,
+              eq: () => b,
+              is: () =>
+                Promise.resolve({
+                  data: [
+                    {
+                      id: staffId,
+                      email: "sana@elegansevents.pk",
+                      full_name: "Sana Ahmed",
+                    },
+                  ],
+                  error: null,
+                }),
+            };
+            return b;
+          }
+          if (table === "tasks") {
+            const b = {
+              select: () => b,
+              neq: () => b,
+              is: () =>
+                Promise.resolve({
+                  data: [
+                    {
+                      id: "t-1",
+                      task_code: "TSK-0001",
+                      title: "Today Floral Delivery",
+                      event_id: eventId,
+                      assigned_to: staffId,
+                      due_at: "2027-02-14T15:00:00Z",
+                      status: "pending",
+                    },
+                  ],
+                  error: null,
+                }),
+            };
+            return b;
+          }
+          if (table === "events") {
+            const b = {
+              select: () => b,
+              is: () =>
+                Promise.resolve({
+                  data: [{ id: eventId, title: "Clifton Walima" }],
+                  error: null,
+                }),
+            };
+            return b;
+          }
+          throw new Error(`Unexpected table: ${table}`);
+        },
+      }) as unknown as TypedSupabaseClient;
+
+    // 2027-02-14T03:00:00Z is 08:00 in Asia/Karachi, but 22:00 (previous day) in America/New_York
+    const threeUtc = new Date("2027-02-14T03:00:00Z");
+
+    const nySend = vi.fn().mockResolvedValue(undefined);
+    const nySkipped = await runDailyTaskReminders(
+      {
+        env: TEST_ENV,
+        logger,
+        adminSupabase: buildMockAdmin("America/New_York"),
+        emailSender: {
+          sendStaffInviteEmail: () => Promise.resolve(),
+          sendTaskDigestEmail: nySend,
+        },
+      },
+      threeUtc,
+      { respectStudioLocalHour8: true },
+    );
+    expect(nySkipped).toEqual({ processedStaff: 0, emailsSent: 0 });
+    expect(nySend).not.toHaveBeenCalled();
+
+    // 2027-02-14T13:00:00Z is 08:00 EST in America/New_York
+    const thirteenUtc = new Date("2027-02-14T13:00:00Z");
+    const nySent = await runDailyTaskReminders(
+      {
+        env: TEST_ENV,
+        logger,
+        adminSupabase: buildMockAdmin("America/New_York"),
+        emailSender: {
+          sendStaffInviteEmail: () => Promise.resolve(),
+          sendTaskDigestEmail: nySend,
+        },
+      },
+      thirteenUtc,
+      { respectStudioLocalHour8: true },
+    );
+    expect(nySent).toEqual({ processedStaff: 1, emailsSent: 1 });
+    expect(nySend).toHaveBeenCalledTimes(1);
+
+    // Invalid timezone falls back cleanly to Asia/Karachi (where 03:00Z is 08:00 PKT)
+    const fallbackSend = vi.fn().mockResolvedValue(undefined);
+    const fallbackRes = await runDailyTaskReminders(
+      {
+        env: TEST_ENV,
+        logger,
+        adminSupabase: buildMockAdmin("Invalid/Timezone"),
+        emailSender: {
+          sendStaffInviteEmail: () => Promise.resolve(),
+          sendTaskDigestEmail: fallbackSend,
+        },
+      },
+      threeUtc,
+      { respectStudioLocalHour8: true },
+    );
+    expect(fallbackRes).toEqual({ processedStaff: 1, emailsSent: 1 });
+    expect(fallbackSend).toHaveBeenCalledTimes(1);
   });
 });
