@@ -8,6 +8,7 @@ import { createApp } from "../../src/app.js";
 import { parseEnv } from "../../src/env.js";
 import { createLogger } from "../../src/lib/logger.js";
 import {
+  createSupabaseSettingsService,
   createSettingsRouter,
   type SettingsService,
 } from "../../src/routes/settings.js";
@@ -15,6 +16,7 @@ import {
   createStaffRouter,
   type StaffService,
 } from "../../src/routes/staff.js";
+import type { TypedSupabaseClient } from "../../src/lib/supabase.js";
 import type { AuthContext, AuthServiceAdapter } from "../../src/types.js";
 
 const TEST_ENV = parseEnv({
@@ -452,5 +454,478 @@ describe("Phase 2 Staff Management & Settings Routes", () => {
     });
     expect(adminStudioPatch.status).toBe(200);
     expect((await adminStudioPatch.json()).defaultCurrency).toBe("PKR");
+  });
+
+  it("uses caller userSupabase rather than adminSupabase for non-admin getMySettings, updateMyProfile, and createAvatarUploadUrl", async () => {
+    const coord = makeAuthContext({
+      userId: "22222222-2222-4222-8222-222222222222",
+      accessToken: "coord-token",
+      staffCode: "STF-002",
+      email: "sana@elegansevents.pk",
+      fullName: "Sana Ahmed",
+      specialtyTitle: "Lead Coordinator",
+      roleTier: "coordinator",
+      permissions: [...DEFAULT_COORDINATOR_PERMISSIONS],
+    });
+
+    const studioRow = {
+      id: "88888888-8888-4888-8888-888888888888",
+      studio_name: "Élégans Events",
+      studio_version: "v2.4",
+      office_label: "Karachi · Luxury Events",
+      default_currency: "PKR" as const,
+      timezone: "Asia/Karachi",
+      support_email: "support@elegansevents.pk",
+      concierge_email: "concierge@elegansevents.pk",
+      updated_at: "2026-12-06T00:00:00.000Z",
+    };
+
+    const profileRow = {
+      id: coord.userId,
+      staff_code: "STF-002",
+      full_name: "Sana Ahmed",
+      email: coord.email,
+      phone: "+92 300 0000000",
+      avatar_url: null as string | null,
+      specialty_title: "Lead Coordinator",
+      role_tier: "coordinator" as const,
+      status: "active" as const,
+      joined_at: "2026-01-01T00:00:00.000Z",
+      last_password_change_at: "2026-01-01T00:00:00.000Z",
+      notify_booking_updates: true,
+      notify_payment_alerts: false,
+      notify_task_reminders: true,
+    };
+
+    let userStaffSelectCalls = 0;
+    let userStaffUpdateCalls = 0;
+    let userStorageSignedUrlCalls = 0;
+    let adminStaffSelectCalls = 0;
+    let adminStaffUpdateCalls = 0;
+    let adminStorageCalls = 0;
+    const userStorageBuckets: string[] = [];
+    const userSignedUploadCalls: Array<{
+      path: string;
+      upsert: boolean | undefined;
+    }> = [];
+    const userUpdatedPayloads: Array<Record<string, unknown>> = [];
+    const auditLogs: Array<Record<string, unknown>> = [];
+
+    const mockAdmin = {
+      from: (table: string) => {
+        if (table === "studio_settings") {
+          return {
+            select: () => ({
+              eq: () => ({
+                single: () => Promise.resolve({ data: studioRow, error: null }),
+              }),
+            }),
+          };
+        }
+        if (table === "staff_profiles") {
+          return {
+            select: () => {
+              adminStaffSelectCalls += 1;
+              return {
+                eq: () => ({
+                  single: () =>
+                    Promise.resolve({ data: profileRow, error: null }),
+                }),
+              };
+            },
+            update: (payload: Record<string, unknown>) => {
+              adminStaffUpdateCalls += 1;
+              return {
+                eq: () =>
+                  Object.assign(Promise.resolve({ error: null }), {
+                    select: () => ({
+                      single: () =>
+                        Promise.resolve({
+                          data: { ...profileRow, ...payload },
+                          error: null,
+                        }),
+                    }),
+                  }),
+              };
+            },
+          };
+        }
+        if (table === "audit_logs") {
+          return {
+            insert: (row: Record<string, unknown>) => {
+              auditLogs.push(row);
+              return Promise.resolve({ error: null });
+            },
+          };
+        }
+        return {};
+      },
+      storage: {
+        from: () => {
+          adminStorageCalls += 1;
+          return {
+            createSignedUploadUrl: (path: string) =>
+              Promise.resolve({
+                data: { signedUrl: `https://admin-storage.local/signed/${path}` },
+                error: null,
+              }),
+          };
+        },
+      },
+    } as unknown as TypedSupabaseClient;
+
+    const mockUserSupabase = {
+      from: (table: string) => {
+        if (table === "staff_profiles") {
+          return {
+            select: () => {
+              userStaffSelectCalls += 1;
+              return {
+                eq: (col: string, id: string) => ({
+                  single: () => {
+                    expect(col).toBe("id");
+                    expect(id).toBe(coord.userId);
+                    return Promise.resolve({ data: profileRow, error: null });
+                  },
+                }),
+              };
+            },
+            update: (payload: Record<string, unknown>) => {
+              userStaffUpdateCalls += 1;
+              userUpdatedPayloads.push(payload);
+              return {
+                eq: (col: string, id: string) => {
+                  expect(col).toBe("id");
+                  expect(id).toBe(coord.userId);
+                  return Object.assign(Promise.resolve({ error: null }), {
+                    select: () => ({
+                      single: () =>
+                        Promise.resolve({
+                          data: { ...profileRow, ...payload },
+                          error: null,
+                        }),
+                    }),
+                  });
+                },
+              };
+            },
+          };
+        }
+        return {};
+      },
+      storage: {
+        from: (bucket: string) => {
+          userStorageBuckets.push(bucket);
+          return {
+            createSignedUploadUrl: (
+              path: string,
+              options?: { upsert?: boolean },
+            ) => {
+              userStorageSignedUrlCalls += 1;
+              userSignedUploadCalls.push({ path, upsert: options?.upsert });
+              return Promise.resolve({
+                data: { signedUrl: `https://user-storage.local/signed/${path}` },
+                error: null,
+              });
+            },
+          };
+        },
+      },
+    } as unknown as TypedSupabaseClient;
+
+    const svc = createSupabaseSettingsService({
+      env: TEST_ENV,
+      logger: createLogger("silent", "test"),
+      adminSupabase: mockAdmin,
+    });
+
+    const settings = await svc.getMySettings({
+      auth: coord,
+      userSupabase: mockUserSupabase,
+      currentIp: "203.0.113.10",
+    });
+
+    expect(settings.profile.id).toBe(coord.userId);
+    expect(settings.studio.defaultCurrency).toBe("PKR");
+    expect(settings.session.currentIp).toBe("203.0.113.10");
+    expect(userStaffSelectCalls).toBe(1);
+    expect(adminStaffSelectCalls).toBe(0);
+
+    const updatedProfile = await svc.updateMyProfile({
+      auth: coord,
+      userSupabase: mockUserSupabase,
+      input: { fullName: "Sana Updated", notifyPaymentAlerts: true },
+      requestMeta: { ip: "127.0.0.1", userAgent: "Vitest", requestId: "req-1" },
+    });
+
+    expect(updatedProfile.fullName).toBe("Sana Updated");
+    expect(updatedProfile.notifyPaymentAlerts).toBe(true);
+    expect(userStaffUpdateCalls).toBe(1);
+    expect(adminStaffUpdateCalls).toBe(0);
+    expect(auditLogs).toHaveLength(1);
+    expect(auditLogs[0]).toMatchObject({
+      actor_id: coord.userId,
+      action: "settings.profile_updated",
+      target_type: "staff_profiles",
+      target_id: coord.userId,
+    });
+
+    const avatarUpload = await svc.createAvatarUploadUrl({
+      auth: coord,
+      userSupabase: mockUserSupabase,
+      input: { contentType: "image/png", fileSizeBytes: 1024 },
+    });
+
+    expect(avatarUpload.storagePath).toBe(`${coord.userId}/avatar.png`);
+    expect(avatarUpload.uploadUrl).toBe(
+      `https://user-storage.local/signed/${coord.userId}/avatar.png`,
+    );
+    expect(userStorageBuckets).toEqual(["avatars"]);
+    expect(userStorageSignedUrlCalls).toBe(1);
+    expect(userSignedUploadCalls).toEqual([
+      { path: `${coord.userId}/avatar.png`, upsert: true },
+    ]);
+    expect(userStaffUpdateCalls).toBe(2);
+    expect(userUpdatedPayloads[1]).toEqual({
+      avatar_url: `${coord.userId}/avatar.png`,
+    });
+    expect(adminStaffUpdateCalls).toBe(0);
+    expect(adminStorageCalls).toBe(0);
+  });
+
+  it("handles staff_profiles.avatar_url update errors cleanly in createAvatarUploadUrl", async () => {
+    const coord = makeAuthContext({
+      userId: "22222222-2222-4222-8222-222222222222",
+      accessToken: "coord-token",
+      staffCode: "STF-002",
+      email: "sana@elegansevents.pk",
+      fullName: "Sana Ahmed",
+      roleTier: "coordinator",
+      permissions: [...DEFAULT_COORDINATOR_PERMISSIONS],
+    });
+
+    const mockAdmin = {
+      from: () => ({
+        update: () => ({
+          eq: () => Promise.resolve({ error: null }),
+        }),
+      }),
+      storage: {
+        from: () => ({
+          createSignedUploadUrl: (path: string) =>
+            Promise.resolve({
+              data: { signedUrl: `https://admin.local/signed/${path}` },
+              error: null,
+            }),
+        }),
+      },
+    } as unknown as TypedSupabaseClient;
+
+    let nextUpdateError: { code?: string; message: string } = {
+      code: "42501",
+      message: "new row violates row-level security policy",
+    };
+
+    const mockUserSupabase = {
+      from: (table: string) => {
+        if (table === "staff_profiles") {
+          return {
+            update: () => ({
+              eq: () => Promise.resolve({ error: nextUpdateError }),
+            }),
+          };
+        }
+        return {};
+      },
+      storage: {
+        from: () => ({
+          createSignedUploadUrl: (path: string) =>
+            Promise.resolve({
+              data: { signedUrl: `https://user.local/signed/${path}` },
+              error: null,
+            }),
+        }),
+      },
+    } as unknown as TypedSupabaseClient;
+
+    const svc = createSupabaseSettingsService({
+      env: TEST_ENV,
+      logger: createLogger("silent", "test"),
+      adminSupabase: mockAdmin,
+    });
+
+    await expect(
+      svc.createAvatarUploadUrl({
+        auth: coord,
+        userSupabase: mockUserSupabase,
+        input: { contentType: "image/jpeg", fileSizeBytes: 512 },
+      }),
+    ).rejects.toMatchObject({
+      status: 403,
+      code: ERROR_CODES.FORBIDDEN_SCOPE,
+    });
+
+    nextUpdateError = { message: "Database connection lost" };
+    await expect(
+      svc.createAvatarUploadUrl({
+        auth: coord,
+        userSupabase: mockUserSupabase,
+        input: { contentType: "image/jpeg", fileSizeBytes: 512 },
+      }),
+    ).rejects.toMatchObject({
+      status: 500,
+      code: ERROR_CODES.INTERNAL_ERROR,
+    });
+  });
+
+  it("passes caller userSupabase from createSettingsRouter into getMySettings, updateMyProfile, and createAvatarUploadUrl", async () => {
+    const deps = buildDeps();
+    const captured: {
+      getMySettings?: { auth: AuthContext; userSupabase?: TypedSupabaseClient };
+      updateMyProfile?: {
+        auth: AuthContext;
+        userSupabase?: TypedSupabaseClient;
+      };
+      createAvatarUploadUrl?: {
+        auth: AuthContext;
+        userSupabase?: TypedSupabaseClient;
+      };
+    } = {};
+
+    const spyService: SettingsService = {
+      getMySettings: (params) => {
+        captured.getMySettings = {
+          auth: params.auth,
+          userSupabase: params.userSupabase,
+        };
+        return Promise.resolve({
+          profile: {
+            id: params.auth.userId,
+            staffCode: params.auth.staffCode,
+            fullName: params.auth.fullName,
+            email: params.auth.email,
+            phone: params.auth.phone,
+            avatarUrl: params.auth.avatarUrl,
+            specialtyTitle: params.auth.specialtyTitle,
+            roleTier: params.auth.roleTier,
+            status: params.auth.status,
+            joinedAt: "2024-01-12T00:00:00.000Z",
+            lastPasswordChangeAt: "2026-10-18T00:00:00.000Z",
+            mfaEnabled: params.auth.mfaEnabled,
+            notifyBookingUpdates: true,
+            notifyPaymentAlerts: false,
+            notifyTaskReminders: true,
+          },
+          session: { currentIp: params.currentIp, active: true },
+          studio: {
+            id: "88888888-8888-4888-8888-888888888888",
+            studioName: "Élégans Events",
+            studioVersion: "v2.4",
+            officeLabel: "Karachi · Luxury Events",
+            defaultCurrency: "USD",
+            timezone: "Asia/Karachi",
+            supportEmail: "support@elegansevents.com",
+            conciergeEmail: "concierge@elegansevents.com",
+            updatedAt: "2026-12-01T00:00:00.000Z",
+          },
+        });
+      },
+      updateMyProfile: (params) => {
+        captured.updateMyProfile = {
+          auth: params.auth,
+          userSupabase: params.userSupabase,
+        };
+        return Promise.resolve({
+          id: params.auth.userId,
+          staffCode: params.auth.staffCode,
+          fullName: params.input.fullName ?? params.auth.fullName,
+          email: params.auth.email,
+          phone: params.auth.phone,
+          avatarUrl: params.auth.avatarUrl,
+          specialtyTitle: params.auth.specialtyTitle,
+          roleTier: params.auth.roleTier,
+          status: params.auth.status,
+          joinedAt: "2024-01-12T00:00:00.000Z",
+          lastPasswordChangeAt: "2026-10-18T00:00:00.000Z",
+          mfaEnabled: params.auth.mfaEnabled,
+          notifyBookingUpdates: true,
+          notifyPaymentAlerts: false,
+          notifyTaskReminders: true,
+        });
+      },
+      createAvatarUploadUrl: (params) => {
+        captured.createAvatarUploadUrl = {
+          auth: params.auth,
+          userSupabase: params.userSupabase,
+        };
+        return Promise.resolve({
+          uploadUrl: "https://example.supabase.co/storage/v1/signed-upload",
+          storagePath: `${params.auth.userId}/avatar.webp`,
+          expiresInSeconds: 300,
+        });
+      },
+      changeMyPassword: () => Promise.resolve(),
+      getStudioSettings: () =>
+        Promise.resolve({
+          id: "88888888-8888-4888-8888-888888888888",
+          studioName: "Élégans Events",
+          studioVersion: "v2.4",
+          officeLabel: "Karachi · Luxury Events",
+          defaultCurrency: "USD",
+          timezone: "Asia/Karachi",
+          supportEmail: "support@elegansevents.com",
+          conciergeEmail: "concierge@elegansevents.com",
+          updatedAt: "2026-12-01T00:00:00.000Z",
+        }),
+      updateStudioSettings: () => Promise.reject(new Error("unused")),
+    };
+
+    const app = createApp(deps);
+    app.route(
+      "/api/test-settings",
+      createSettingsRouter(deps, { service: spyService }),
+    );
+
+    const getRes = await app.request("/api/test-settings/me", {
+      headers: { Authorization: "Bearer coord-token" },
+    });
+    expect(getRes.status).toBe(200);
+    expect(captured.getMySettings?.auth.roleTier).toBe("coordinator");
+    expect(captured.getMySettings?.userSupabase).toBeDefined();
+    expect(typeof captured.getMySettings?.userSupabase?.from).toBe("function");
+
+    const patchRes = await app.request("/api/test-settings/me", {
+      method: "PATCH",
+      headers: {
+        Authorization: "Bearer coord-token",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ fullName: "Sana Router" }),
+    });
+    expect(patchRes.status).toBe(200);
+    expect(captured.updateMyProfile?.auth.roleTier).toBe("coordinator");
+    expect(captured.updateMyProfile?.userSupabase).toBeDefined();
+    expect(typeof captured.updateMyProfile?.userSupabase?.from).toBe("function");
+
+    const avatarRes = await app.request(
+      "/api/test-settings/me/avatar-upload-url",
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer coord-token",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          contentType: "image/webp",
+          fileSizeBytes: 1024,
+        }),
+      },
+    );
+    expect(avatarRes.status).toBe(200);
+    expect(captured.createAvatarUploadUrl?.auth.roleTier).toBe("coordinator");
+    expect(captured.createAvatarUploadUrl?.userSupabase).toBeDefined();
+    expect(
+      typeof captured.createAvatarUploadUrl?.userSupabase?.storage?.from,
+    ).toBe("function");
   });
 });

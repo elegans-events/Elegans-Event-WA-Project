@@ -17,10 +17,13 @@ import {
 } from "@elegans/shared";
 import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import { writeAuditLog } from "../lib/audit.js";
-import { AppError } from "../lib/errors.js";
+import { AppError, translateDatabaseError } from "../lib/errors.js";
 import { extractClientIp } from "../lib/rate-limit.js";
 import { invalidateStudioSettingsCache } from "../lib/studio-cache.js";
-import { createAnonSupabaseClient } from "../lib/supabase.js";
+import {
+  createAnonSupabaseClient,
+  type TypedSupabaseClient,
+} from "../lib/supabase.js";
 import { createAuthMiddleware } from "../middleware/auth.js";
 import { forMethods, requireAdmin } from "../middleware/rbac.js";
 import type { AppBindings, AppDependencies, AuthContext } from "../types.js";
@@ -66,15 +69,18 @@ export interface StudioSettingsData {
 export interface SettingsService {
   getMySettings(params: {
     auth: AuthContext;
+    userSupabase: TypedSupabaseClient;
     currentIp: string;
   }): Promise<MySettingsData>;
   updateMyProfile(params: {
     auth: AuthContext;
+    userSupabase: TypedSupabaseClient;
     input: UpdateMyProfileRequest;
     requestMeta: RequestMeta;
   }): Promise<MySettingsData["profile"]>;
   createAvatarUploadUrl(params: {
     auth: AuthContext;
+    userSupabase: TypedSupabaseClient;
     input: AvatarUploadUrlRequest;
   }): Promise<{
     uploadUrl: string;
@@ -183,10 +189,9 @@ export function createSupabaseSettingsService(
   }
 
   return {
-    async getMySettings({ auth, currentIp }) {
-      const admin = requireAdminClient();
+    async getMySettings({ auth, userSupabase, currentIp }) {
       const [{ data: row, error }, studio] = await Promise.all([
-        admin
+        userSupabase
           .from("staff_profiles")
           .select("*")
           .eq("id", auth.userId)
@@ -195,12 +200,15 @@ export function createSupabaseSettingsService(
       ]);
 
       if (error || !row) {
-        throw new AppError({
-          code: ERROR_CODES.RESOURCE_NOT_FOUND,
-          status: 404,
-          message: "Staff profile was not found.",
-          cause: error,
-        });
+        throw (
+          translateDatabaseError(error) ??
+          new AppError({
+            code: ERROR_CODES.RESOURCE_NOT_FOUND,
+            status: 404,
+            message: "Staff profile was not found.",
+            cause: error,
+          })
+        );
       }
 
       return {
@@ -210,7 +218,7 @@ export function createSupabaseSettingsService(
       };
     },
 
-    async updateMyProfile({ auth, input, requestMeta }) {
+    async updateMyProfile({ auth, userSupabase, input, requestMeta }) {
       const admin = requireAdminClient();
       const updatePayload = {
         ...(input.fullName !== undefined ? { full_name: input.fullName } : {}),
@@ -226,7 +234,7 @@ export function createSupabaseSettingsService(
           : {}),
       };
 
-      const { data: updated, error } = await admin
+      const { data: updated, error } = await userSupabase
         .from("staff_profiles")
         .update(updatePayload)
         .eq("id", auth.userId)
@@ -234,12 +242,15 @@ export function createSupabaseSettingsService(
         .single();
 
       if (error || !updated) {
-        throw new AppError({
-          code: ERROR_CODES.INTERNAL_ERROR,
-          status: 500,
-          message: "Unable to update profile settings.",
-          cause: error,
-        });
+        throw (
+          translateDatabaseError(error) ??
+          new AppError({
+            code: ERROR_CODES.INTERNAL_ERROR,
+            status: 500,
+            message: "Unable to update profile settings.",
+            cause: error,
+          })
+        );
       }
 
       await writeAuditLog(admin, deps.logger, {
@@ -255,12 +266,11 @@ export function createSupabaseSettingsService(
       return mapProfileRow(updated, auth.mfaEnabled);
     },
 
-    async createAvatarUploadUrl({ auth, input }) {
-      const admin = requireAdminClient();
+    async createAvatarUploadUrl({ auth, userSupabase, input }) {
       const ext = MIME_TO_EXT[input.contentType];
       const storagePath = `${auth.userId}/avatar.${ext}`;
 
-      const { data, error } = await admin.storage
+      const { data, error } = await userSupabase.storage
         .from("avatars")
         .createSignedUploadUrl(storagePath, { upsert: true });
 
@@ -273,10 +283,22 @@ export function createSupabaseSettingsService(
         });
       }
 
-      await admin
+      const { error: profileError } = await userSupabase
         .from("staff_profiles")
         .update({ avatar_url: storagePath })
         .eq("id", auth.userId);
+
+      if (profileError) {
+        throw (
+          translateDatabaseError(profileError) ??
+          new AppError({
+            code: ERROR_CODES.INTERNAL_ERROR,
+            status: 500,
+            message: "Unable to update avatar URL on staff profile.",
+            cause: profileError,
+          })
+        );
+      }
 
       return {
         uploadUrl: data.signedUrl,
@@ -539,8 +561,10 @@ export function createSettingsRouter(
 
   router.openapi(getMySettingsRoute, async (c) => {
     const auth = c.get("auth")!;
+    const userSupabase = c.get("userSupabase")!;
     const data = await service.getMySettings({
       auth,
+      userSupabase,
       currentIp: extractClientIp(c),
     });
     return c.json(data, 200);
@@ -548,9 +572,11 @@ export function createSettingsRouter(
 
   router.openapi(patchMySettingsRoute, async (c) => {
     const auth = c.get("auth")!;
+    const userSupabase = c.get("userSupabase")!;
     const input = c.req.valid("json");
     const updated = await service.updateMyProfile({
       auth,
+      userSupabase,
       input,
       requestMeta: {
         ip: extractClientIp(c),
@@ -563,8 +589,13 @@ export function createSettingsRouter(
 
   router.openapi(avatarUploadRoute, async (c) => {
     const auth = c.get("auth")!;
+    const userSupabase = c.get("userSupabase")!;
     const input = c.req.valid("json");
-    const res = await service.createAvatarUploadUrl({ auth, input });
+    const res = await service.createAvatarUploadUrl({
+      auth,
+      userSupabase,
+      input,
+    });
     return c.json(res, 200);
   });
 
