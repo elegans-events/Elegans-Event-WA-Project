@@ -127,6 +127,7 @@ export class UpstashRedisRateLimiter implements RateLimiterStore {
       method: "POST",
       headers,
       body: JSON.stringify(commands),
+      signal: AbortSignal.timeout(2000),
     });
 
     if (!response.ok) {
@@ -156,8 +157,8 @@ export class UpstashRedisRateLimiter implements RateLimiterStore {
 
       const countEntry = results[0];
       const pttlEntry = results[1];
-      if (countEntry?.error) {
-        throw new Error(countEntry.error);
+      if (countEntry?.error || pttlEntry?.error) {
+        throw new Error(countEntry?.error ?? pttlEntry?.error);
       }
 
       const count = Number(countEntry?.result ?? 1);
@@ -181,7 +182,10 @@ export class UpstashRedisRateLimiter implements RateLimiterStore {
       };
     } catch (err) {
       this.logger?.warn(
-        { err: err instanceof Error ? err.message : String(err), key },
+        {
+          err: err instanceof Error ? err.message : String(err),
+          policy: key.split(":")[0],
+        },
         "Redis rate-limit store unavailable; falling back to in-memory limiter",
       );
       return this.fallback.consume(key, limit, windowMs);
@@ -201,8 +205,14 @@ export function createRateLimiterFromEnv(
   if (rawUrl.startsWith("https://") || rawUrl.startsWith("http://")) {
     try {
       const parsed = new URL(rawUrl);
-      const authToken = parsed.password || parsed.username || undefined;
-      const pathToken = parsed.pathname.replace(/^\/+/, "") || undefined;
+      const rawAuthToken = parsed.password || parsed.username;
+      const rawPathToken = parsed.pathname.replace(/^\/+/, "");
+      const authToken = rawAuthToken
+        ? decodeURIComponent(rawAuthToken)
+        : undefined;
+      const pathToken = rawPathToken
+        ? decodeURIComponent(rawPathToken)
+        : undefined;
       const token = authToken ?? pathToken;
       const restUrl = `${parsed.protocol}//${parsed.host}`;
       return new UpstashRedisRateLimiter({

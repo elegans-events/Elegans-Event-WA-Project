@@ -1,4 +1,4 @@
-import pino, { type Logger } from "pino";
+import pino, { type DestinationStream, type Logger } from "pino";
 
 const BASE_REDACT_PATHS = [
   "req.headers.authorization",
@@ -20,9 +20,15 @@ const BASE_REDACT_PATHS = [
 ];
 
 const PRODUCTION_EMAIL_REDACT_PATHS = [
+  "email",
+  "contact_email",
+  "contactEmail",
   "*.email",
   "*.contact_email",
   "*.contactEmail",
+  "*.*.email",
+  "*.*.contact_email",
+  "*.*.contactEmail",
   "req.body.email",
 ];
 
@@ -36,8 +42,9 @@ export function getLoggerRedactPaths(nodeEnv: string = "development"): string[] 
 export function createLogger(
   level: string = "info",
   nodeEnv: string = "development",
+  destination?: DestinationStream,
 ): Logger {
-  return pino({
+  const options: pino.LoggerOptions = {
     level: nodeEnv === "test" ? "silent" : level,
     redact: {
       paths: getLoggerRedactPaths(nodeEnv),
@@ -48,7 +55,8 @@ export function createLogger(
       env: nodeEnv,
     },
     timestamp: pino.stdTimeFunctions.isoTime,
-  });
+  };
+  return destination ? pino(options, destination) : pino(options);
 }
 
 export function maskEmail(email: string): string {

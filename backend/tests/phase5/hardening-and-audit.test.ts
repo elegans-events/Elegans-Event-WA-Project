@@ -4,6 +4,7 @@ import {
   ERROR_CODES,
 } from "@elegans/shared";
 import { OpenAPIHono } from "@hono/zod-openapi";
+import { PassThrough } from "node:stream";
 import type { Logger } from "pino";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../../src/app.js";
@@ -1063,13 +1064,45 @@ describe("Production Backend Hardening, Audit & Soft-Delete Suite", () => {
 
   it("redacts email fields in production pino logs", () => {
     const prodPaths = getLoggerRedactPaths("production");
+    expect(prodPaths).toContain("email");
+    expect(prodPaths).toContain("contact_email");
+    expect(prodPaths).toContain("contactEmail");
     expect(prodPaths).toContain("*.email");
     expect(prodPaths).toContain("*.contact_email");
     expect(prodPaths).toContain("*.contactEmail");
+    expect(prodPaths).toContain("*.*.email");
+    expect(prodPaths).toContain("*.*.contact_email");
+    expect(prodPaths).toContain("*.*.contactEmail");
     expect(prodPaths).toContain("req.body.email");
 
     const devPaths = getLoggerRedactPaths("development");
+    expect(devPaths).not.toContain("email");
     expect(devPaths).not.toContain("*.email");
+
+    const chunks: string[] = [];
+    const stream = new PassThrough();
+    stream.on("data", (chunk: Buffer) => {
+      chunks.push(chunk.toString("utf8"));
+    });
+
+    const prodLogger = createLogger("info", "production", stream);
+    prodLogger.info(
+      {
+        email: "top@example.com",
+        user: { email: "nested@example.com" },
+        payload: { body: { email: "deep@example.com" } },
+      },
+      "audit test",
+    );
+
+    const parsed = JSON.parse(chunks.join("")) as {
+      email: string;
+      user: { email: string };
+      payload: { body: { email: string } };
+    };
+    expect(parsed.email).toBe("[REDACTED]");
+    expect(parsed.user.email).toBe("[REDACTED]");
+    expect(parsed.payload.body.email).toBe("[REDACTED]");
   });
 
   it("uses Upstash/Redis REST store when RATE_LIMIT_REDIS_URL is configured", async () => {
@@ -1110,6 +1143,35 @@ describe("Production Backend Hardening, Audit & Soft-Delete Suite", () => {
       expect(fourth.remaining).toBe(0);
       expect(fourth.retryAfterSeconds).toBe(45);
       expect(fetchSpy).toHaveBeenCalledTimes(3);
+
+      // Verify pttlEntry.error triggers fallback without logging raw email
+      const warnMessages: Array<{ obj: unknown; msg: string }> = [];
+      const mockLogger = {
+        warn: (obj: unknown, msg: string) => {
+          warnMessages.push({ obj, msg });
+        },
+      } as unknown as Logger;
+      const limiterWithLogger = createRateLimiterFromEnv(
+        makeEnv({ RATE_LIMIT_REDIS_URL: "https://redis.upstash.invalid/tok%2B123" }),
+        mockLogger,
+      );
+      fetchSpy.mockResolvedValueOnce(
+        new Response(
+          JSON.stringify([{ result: 1 }, { error: "ERR pttl failure" }]),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+      const fallbackRes = await limiterWithLogger.consume(
+        "public_enquiry_email:secret@example.com",
+        3,
+        60_000,
+      );
+      expect(fallbackRes.allowed).toBe(true);
+      expect(warnMessages).toHaveLength(1);
+      expect(JSON.stringify(warnMessages[0])).not.toContain("secret@example.com");
+      expect(warnMessages[0]?.obj).toMatchObject({
+        policy: "public_enquiry_email",
+      });
     } finally {
       fetchSpy.mockRestore();
     }
