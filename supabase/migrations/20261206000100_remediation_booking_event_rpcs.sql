@@ -164,7 +164,7 @@ BEGIN
     p_actor_id,
     'booking_status_changed',
     'Booking ' || v_booking.booking_code || ' -> ' || replace(p_next_status::text, '_', ' '),
-    COALESCE(NULLIF(p_note, ''), 'Lifecycle updated by ' || v_actor.full_name || '.'),
+    COALESCE(NULLIF(btrim(p_note), ''), 'Lifecycle updated by ' || v_actor.full_name || '.'),
     'booking',
     v_booking.id,
     v_booking.booking_code
@@ -178,6 +178,198 @@ BEGIN
     'bookingId', v_booking.id,
     'fromStatus', v_booking.status,
     'toStatus', p_next_status
+  );
+END;
+$$;
+
+-- Task 4: Validate client-booking ownership in create_event_with_links
+CREATE OR REPLACE FUNCTION public.create_event_with_links(
+  p_event jsonb,
+  p_staff jsonb DEFAULT '[]'::jsonb,
+  p_vendors jsonb DEFAULT '[]'::jsonb,
+  p_tasks jsonb DEFAULT '[]'::jsonb,
+  p_actor_id uuid DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_actor record;
+  v_booking_client_id uuid;
+  v_event public.events%ROWTYPE;
+  v_staff_item jsonb;
+  v_vendor_item jsonb;
+  v_task_item jsonb;
+  v_task_id uuid;
+  v_task_code text;
+BEGIN
+  SELECT id, role_tier, status, deleted_at
+  INTO v_actor
+  FROM public.staff_profiles
+  WHERE id = p_actor_id;
+
+  IF NOT FOUND OR v_actor.deleted_at IS NOT NULL OR v_actor.status <> 'active' OR v_actor.role_tier <> 'admin' THEN
+    RAISE EXCEPTION 'ADMIN_AUTHORIZATION_REQUIRED' USING ERRCODE = '42501';
+  END IF;
+
+  IF NULLIF(p_event->>'bookingId', '') IS NOT NULL THEN
+    SELECT client_id
+    INTO v_booking_client_id
+    FROM public.bookings
+    WHERE id = (p_event->>'bookingId')::uuid
+      AND deleted_at IS NULL;
+
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'BOOKING_NOT_FOUND' USING ERRCODE = 'P0001';
+    END IF;
+
+    IF v_booking_client_id <> (p_event->>'clientId')::uuid THEN
+      RAISE EXCEPTION 'EVENT_BOOKING_MISMATCH' USING ERRCODE = 'P0001';
+    END IF;
+  END IF;
+
+  INSERT INTO public.events (
+    booking_id,
+    client_id,
+    title,
+    event_type,
+    event_date,
+    start_time,
+    end_time,
+    teardown_time,
+    venue,
+    area,
+    guest_count,
+    vip_count,
+    description,
+    status,
+    created_by
+  )
+  VALUES (
+    NULLIF(p_event->>'bookingId', '')::uuid,
+    (p_event->>'clientId')::uuid,
+    p_event->>'title',
+    p_event->>'eventType',
+    (p_event->>'eventDate')::date,
+    (p_event->>'startTime')::timestamptz,
+    (p_event->>'endTime')::timestamptz,
+    NULLIF(p_event->>'teardownTime', '')::timestamptz,
+    p_event->>'venue',
+    NULLIF(p_event->>'area', ''),
+    NULLIF(p_event->>'guestCount', '')::integer,
+    NULLIF(p_event->>'vipCount', '')::integer,
+    NULLIF(p_event->>'description', ''),
+    COALESCE(NULLIF(p_event->>'status', '')::public.event_status, 'in_planning'),
+    p_actor_id
+  )
+  RETURNING * INTO v_event;
+
+  FOR v_staff_item IN SELECT * FROM jsonb_array_elements(COALESCE(p_staff, '[]'::jsonb))
+  LOOP
+    PERFORM public.assign_staff_to_event(
+      v_event.id,
+      (v_staff_item->>'staffId')::uuid,
+      COALESCE(NULLIF(v_staff_item->>'assignmentRole', ''), 'Event Coordinator'),
+      COALESCE(NULLIF(v_staff_item->>'accessTier', '')::public.assignment_access_tier, 'assigned_lead'),
+      COALESCE(NULLIF(v_staff_item->>'shiftStart', '')::timestamptz, v_event.start_time),
+      COALESCE(NULLIF(v_staff_item->>'shiftEnd', '')::timestamptz, v_event.end_time),
+      p_actor_id
+    );
+  END LOOP;
+
+  FOR v_vendor_item IN SELECT * FROM jsonb_array_elements(COALESCE(p_vendors, '[]'::jsonb))
+  LOOP
+    INSERT INTO public.event_vendors (
+      event_id,
+      vendor_id,
+      status,
+      notes,
+      linked_by
+    )
+    VALUES (
+      v_event.id,
+      (v_vendor_item->>'vendorId')::uuid,
+      COALESCE(NULLIF(v_vendor_item->>'status', '')::public.event_vendor_status, 'pending_quote'),
+      NULLIF(v_vendor_item->>'notes', ''),
+      p_actor_id
+    )
+    ON CONFLICT (event_id, vendor_id) DO NOTHING;
+  END LOOP;
+
+  FOR v_task_item IN SELECT * FROM jsonb_array_elements(COALESCE(p_tasks, '[]'::jsonb))
+  LOOP
+    INSERT INTO public.tasks (
+      event_id,
+      assigned_to,
+      assigned_by,
+      title,
+      description,
+      due_at,
+      priority,
+      status
+    )
+    VALUES (
+      v_event.id,
+      (v_task_item->>'assignedTo')::uuid,
+      p_actor_id,
+      v_task_item->>'title',
+      NULLIF(v_task_item->>'description', ''),
+      (v_task_item->>'dueAt')::timestamptz,
+      COALESCE(NULLIF(v_task_item->>'priority', '')::public.task_priority, 'medium'),
+      'pending'
+    )
+    RETURNING id, task_code INTO v_task_id, v_task_code;
+
+    INSERT INTO public.task_logs (task_id, actor_id, from_status, to_status, note)
+    VALUES (v_task_id, p_actor_id, NULL, 'pending', 'Task created under ' || v_event.title);
+
+    INSERT INTO public.notifications (
+      recipient_id,
+      actor_id,
+      category,
+      title,
+      body,
+      target_type,
+      target_id,
+      target_code
+    )
+    VALUES (
+      (v_task_item->>'assignedTo')::uuid,
+      p_actor_id,
+      'task_assigned',
+      'New Task Assigned: ' || (v_task_item->>'title'),
+      'Assigned under event "' || v_event.title || '".',
+      'task',
+      v_task_id,
+      v_task_code
+    );
+  END LOOP;
+
+  INSERT INTO public.audit_logs (
+    actor_id,
+    action,
+    target_type,
+    target_id,
+    metadata
+  )
+  VALUES (
+    p_actor_id,
+    'event.created_with_links',
+    'events',
+    v_event.id,
+    jsonb_build_object(
+      'eventCode', v_event.event_code,
+      'staffCount', jsonb_array_length(COALESCE(p_staff, '[]'::jsonb)),
+      'vendorCount', jsonb_array_length(COALESCE(p_vendors, '[]'::jsonb)),
+      'taskCount', jsonb_array_length(COALESCE(p_tasks, '[]'::jsonb))
+    )
+  );
+
+  RETURN jsonb_build_object(
+    'eventId', v_event.id,
+    'eventCode', v_event.event_code
   );
 END;
 $$;

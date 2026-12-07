@@ -43,6 +43,9 @@ export const EventVendorInputSchema = z.object({
   notes: z.string().trim().max(500).optional(),
 });
 
+export const LinkEventVendorRequestSchema = EventVendorInputSchema;
+export type LinkEventVendorRequest = z.infer<typeof LinkEventVendorRequestSchema>;
+
 export const EventTaskInputSchema = z.object({
   title: z.string().trim().min(2).max(200),
   description: z.string().trim().max(1000).optional(),

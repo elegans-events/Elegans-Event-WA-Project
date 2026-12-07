@@ -14,6 +14,8 @@ import {
   EventVendorStatusSchema,
   EventWorkspaceResponseSchema,
   isRoleAdmin,
+  LinkEventVendorRequestSchema,
+  type LinkEventVendorRequest,
   PERMISSIONS,
   UpdateEventRequestSchema,
   type UpdateEventRequest,
@@ -107,6 +109,12 @@ export interface EventsService {
     actor: AuthContext;
     requestMeta: RequestMeta;
   }): Promise<void>;
+  linkEventVendor(params: {
+    id: string;
+    input: LinkEventVendorRequest;
+    actor: AuthContext;
+    requestMeta: RequestMeta;
+  }): Promise<z.infer<typeof EventVendorLinkResponseSchema>>;
   updateEventVendor(params: {
     id: string;
     vendorId: string;
@@ -114,6 +122,12 @@ export interface EventsService {
     actor: AuthContext;
     requestMeta: RequestMeta;
   }): Promise<z.infer<typeof EventVendorLinkResponseSchema>>;
+  unlinkEventVendor(params: {
+    id: string;
+    vendorId: string;
+    actor: AuthContext;
+    requestMeta: RequestMeta;
+  }): Promise<void>;
   softDeleteEvent(params: {
     id: string;
     actor: AuthContext;
@@ -303,7 +317,7 @@ export function createSupabaseEventsService(
       if (input.bookingId) {
         const { data: booking } = await admin
           .from("bookings")
-          .select("id")
+          .select("id, client_id")
           .eq("id", input.bookingId)
           .is("deleted_at", null)
           .maybeSingle();
@@ -313,6 +327,13 @@ export function createSupabaseEventsService(
             code: ERROR_CODES.RESOURCE_NOT_FOUND,
             status: 404,
             message: "Linked booking was not found.",
+          });
+        }
+        if (booking.client_id !== input.clientId) {
+          throw new AppError({
+            code: ERROR_CODES.VALIDATION_ERROR,
+            status: 422,
+            message: "Linked booking does not belong to the selected client.",
           });
         }
       }
@@ -934,6 +955,93 @@ export function createSupabaseEventsService(
       });
     },
 
+    async linkEventVendor({ id, input, actor, requestMeta }) {
+      const admin = requireAdminClient();
+
+      const [{ data: event }, { data: vendor }] = await Promise.all([
+        admin
+          .from("events")
+          .select("id")
+          .eq("id", id)
+          .is("deleted_at", null)
+          .maybeSingle(),
+        admin
+          .from("vendors")
+          .select("id")
+          .eq("id", input.vendorId)
+          .is("deleted_at", null)
+          .maybeSingle(),
+      ]);
+
+      if (!event) {
+        throw new AppError({
+          code: ERROR_CODES.RESOURCE_NOT_FOUND,
+          status: 404,
+          message: "Event was not found.",
+        });
+      }
+      if (!vendor) {
+        throw new AppError({
+          code: ERROR_CODES.RESOURCE_NOT_FOUND,
+          status: 404,
+          message: "Vendor was not found.",
+        });
+      }
+
+      const { data: created, error } = await admin
+        .from("event_vendors")
+        .insert({
+          event_id: id,
+          vendor_id: input.vendorId,
+          status: input.status,
+          notes: input.notes ?? null,
+          linked_by: actor.userId,
+        })
+        .select("*")
+        .single();
+
+      if (error?.code === "23505") {
+        throw new AppError({
+          code: ERROR_CODES.VENDOR_ALREADY_LINKED,
+          status: 409,
+          message: "This vendor is already linked to the event.",
+          cause: error,
+        });
+      }
+
+      if (error || !created) {
+        throw new AppError({
+          code: ERROR_CODES.INTERNAL_ERROR,
+          status: 500,
+          message: "Failed to link vendor to event.",
+          cause: error,
+        });
+      }
+
+      await writeAuditLog(admin, deps.logger, {
+        actorId: actor.userId,
+        action: "event.vendor_linked",
+        targetType: "event_vendors",
+        targetId: created.id,
+        metadata: {
+          eventId: id,
+          vendorId: input.vendorId,
+          status: created.status,
+        },
+        ipAddress: requestMeta.ip,
+        userAgent: requestMeta.userAgent,
+        requestId: requestMeta.requestId,
+      });
+
+      return {
+        linkId: created.id,
+        eventId: created.event_id,
+        vendorId: created.vendor_id,
+        status: created.status,
+        notes: created.notes,
+      };
+    },
+
     async updateEventVendor({ id, vendorId, input, actor, requestMeta }) {
       const admin = requireAdminClient();
 
@@ -991,6 +1099,50 @@ export function createSupabaseEventsService(
         status: updated.status,
         notes: updated.notes,
       };
+    },
+
+    async unlinkEventVendor({ id, vendorId, actor, requestMeta }) {
+      const admin = requireAdminClient();
+
+      const { data: existing } = await admin
+        .from("event_vendors")
+        .select("id")
+        .eq("event_id", id)
+        .eq("vendor_id", vendorId)
+        .maybeSingle();
+
+      if (!existing) {
+        throw new AppError({
+          code: ERROR_CODES.RESOURCE_NOT_FOUND,
+          status: 404,
+          message: "Vendor link was not found for this event.",
+        });
+      }
+
+      const { error } = await admin
+        .from("event_vendors")
+        .delete()
+        .eq("id", existing.id);
+
+      if (error) {
+        throw new AppError({
+          code: ERROR_CODES.INTERNAL_ERROR,
+          status: 500,
+          message: "Failed to unlink vendor from event.",
+          cause: error,
+        });
+      }
+
+      await writeAuditLog(admin, deps.logger, {
+        actorId: actor.userId,
+        action: "event.vendor_unlinked",
+        targetType: "event_vendors",
+        targetId: existing.id,
+        metadata: { eventId: id, vendorId },
+        ipAddress: requestMeta.ip,
+        userAgent: requestMeta.userAgent,
+        requestId: requestMeta.requestId,
+      });
     },
 
     async softDeleteEvent({ id, actor, requestMeta }) {
@@ -1216,6 +1368,38 @@ const removeStaffRoute = createRoute({
   },
 });
 
+const linkEventVendorRoute = createRoute({
+  method: "post",
+  path: "/{id}/vendors",
+  tags: ["Events"],
+  summary: "Link a vendor to an event (Admin)",
+  request: {
+    params: z.object({ id: UuidSchema }),
+    body: {
+      required: true,
+      content: {
+        "application/json": { schema: LinkEventVendorRequestSchema },
+      },
+    },
+  },
+  responses: {
+    201: {
+      description: "Vendor linked to event",
+      content: {
+        "application/json": { schema: EventVendorLinkResponseSchema },
+      },
+    },
+    404: {
+      description: "Event or vendor not found",
+      content: { "application/json": { schema: ErrorEnvelopeSchema } },
+    },
+    409: {
+      description: "Vendor already linked to this event",
+      content: { "application/json": { schema: ErrorEnvelopeSchema } },
+    },
+  },
+});
+
 const updateEventVendorRoute = createRoute({
   method: "patch",
   path: "/{id}/vendors/{vendorId}",
@@ -1236,6 +1420,26 @@ const updateEventVendorRoute = createRoute({
       content: {
         "application/json": { schema: EventVendorLinkResponseSchema },
       },
+    },
+  },
+});
+
+const unlinkEventVendorRoute = createRoute({
+  method: "delete",
+  path: "/{id}/vendors/{vendorId}",
+  tags: ["Events"],
+  summary: "Unlink a vendor from an event (Admin)",
+  request: {
+    params: z.object({ id: UuidSchema, vendorId: UuidSchema }),
+  },
+  responses: {
+    200: {
+      description: "Vendor unlinked from event",
+      content: { "application/json": { schema: ActionSuccessResponseSchema } },
+    },
+    404: {
+      description: "Vendor link not found",
+      content: { "application/json": { schema: ErrorEnvelopeSchema } },
     },
   },
 });
@@ -1401,9 +1605,31 @@ export function createEventsRouter(
     );
   });
 
+  router.use("/:id/vendors", forMethods(["POST"], requireAdmin()));
+  router.openapi(linkEventVendorRoute, async (c) => {
+    const auth = c.get("auth")!;
+    const { id } = c.req.valid("param");
+    const input = c.req.valid("json");
+    const result = await service.linkEventVendor({
+      id,
+      input,
+      actor: auth,
+      requestMeta: {
+        ip: extractClientIp(c),
+        userAgent: c.req.header("user-agent") ?? null,
+        requestId: c.get("requestId"),
+      },
+    });
+    return c.json(result, 201);
+  });
+
   router.use(
     "/:id/vendors/:vendorId",
     forMethods(["PATCH"], requirePermission(PERMISSIONS.VENDOR_MANAGE)),
+  );
+  router.use(
+    "/:id/vendors/:vendorId",
+    forMethods(["DELETE"], requireAdmin()),
   );
   router.openapi(updateEventVendorRoute, async (c) => {
     const auth = c.get("auth")!;
@@ -1421,6 +1647,24 @@ export function createEventsRouter(
       },
     });
     return c.json(result, 200);
+  });
+  router.openapi(unlinkEventVendorRoute, async (c) => {
+    const auth = c.get("auth")!;
+    const { id, vendorId } = c.req.valid("param");
+    await service.unlinkEventVendor({
+      id,
+      vendorId,
+      actor: auth,
+      requestMeta: {
+        ip: extractClientIp(c),
+        userAgent: c.req.header("user-agent") ?? null,
+        requestId: c.get("requestId"),
+      },
+    });
+    return c.json(
+      { ok: true as const, message: "Vendor unlinked from event." },
+      200,
+    );
   });
 
   router.use("/:id", forMethods(["DELETE"], requireAdmin()));

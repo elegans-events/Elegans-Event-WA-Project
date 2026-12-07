@@ -8,7 +8,12 @@ import { createApp } from "../../src/app.js";
 import { parseEnv } from "../../src/env.js";
 import { AppError, translateDatabaseError } from "../../src/lib/errors.js";
 import { createLogger } from "../../src/lib/logger.js";
-import { createEventsRouter, type EventsService } from "../../src/routes/events.js";
+import type { TypedSupabaseClient } from "../../src/lib/supabase.js";
+import {
+  createEventsRouter,
+  createSupabaseEventsService,
+  type EventsService,
+} from "../../src/routes/events.js";
 import { createTasksRouter, type TasksService } from "../../src/routes/tasks.js";
 import type { AuthContext, AuthServiceAdapter } from "../../src/types.js";
 
@@ -176,7 +181,10 @@ describe("Phase 3: Events, GiST Shift Overlap, and Tasks", () => {
         }),
       assignStaff: assignStaffSpy,
       removeStaffAssignment: () => Promise.resolve(),
+      linkEventVendor: () => Promise.reject(new Error("unused")),
       updateEventVendor: () => Promise.reject(new Error("unused")),
+      unlinkEventVendor: () => Promise.resolve(),
+      softDeleteEvent: () => Promise.resolve(),
     };
 
     app.route(
@@ -382,5 +390,302 @@ describe("Phase 3: Events, GiST Shift Overlap, and Tasks", () => {
     };
     expect(updatedTask.status).toBe("completed");
     expect(updatedTask.completedAt).not.toBeNull();
+  });
+
+  it("rejects createEventWizard when booking belongs to a different client (422)", async () => {
+    const mockAdmin = {
+      from: (table: string) => {
+        if (table === "clients") {
+          return {
+            select: () => ({
+              eq: () => ({
+                is: () => ({
+                  maybeSingle: () =>
+                    Promise.resolve({ data: { id: "11111111-1111-4111-8111-111111111111" }, error: null }),
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === "bookings") {
+          return {
+            select: () => ({
+              eq: () => ({
+                is: () => ({
+                  maybeSingle: () =>
+                    Promise.resolve({
+                      data: {
+                        id: "22222222-2222-4222-8222-222222222222",
+                        client_id: "99999999-9999-4999-8999-999999999999",
+                      },
+                      error: null,
+                    }),
+                }),
+              }),
+            }),
+          };
+        }
+        return {};
+      },
+    } as unknown as TypedSupabaseClient;
+
+    const svc = createSupabaseEventsService({
+      env: TEST_ENV,
+      logger: createLogger("silent", "test"),
+      adminSupabase: mockAdmin,
+    });
+
+    await expect(
+      svc.createEventWizard({
+        input: {
+          clientId: "11111111-1111-4111-8111-111111111111",
+          bookingId: "22222222-2222-4222-8222-222222222222",
+          title: "Mehndi Gala",
+          eventType: "Wedding",
+          eventDate: "2027-02-14",
+          startTime: "2027-02-14T18:00:00+05:00",
+          endTime: "2027-02-14T23:00:00+05:00",
+          venue: "Pearl Continental",
+          status: "in_planning",
+          staffAssignments: [],
+          vendorLinks: [],
+          tasks: [],
+        },
+        actor: makeAuth(),
+        requestMeta: { ip: "127.0.0.1", userAgent: null, requestId: "req-1" },
+      }),
+    ).rejects.toMatchObject({ status: 422, code: ERROR_CODES.VALIDATION_ERROR });
+  });
+
+  it("links and unlinks event vendors (Admin only) with 409 duplicate, 404 missing, and audit logs", async () => {
+    const { authService } = buildAuthDeps();
+    const logger = createLogger("silent", "test");
+    const eventId = "77777777-7777-4777-8777-777777777777";
+    const vendorId = "33333333-3333-4333-8333-333333333333";
+    const missingVendorId = "44444444-4444-4444-8444-444444444444";
+    const linkId = "55555555-5555-4555-8555-555555555555";
+
+    const auditActions: string[] = [];
+    let hasLink = false;
+    let eventExists = true;
+    let vendorExists = true;
+    let forceDuplicateError = false;
+
+    const mockAdmin = {
+      from: (table: string) => {
+        if (table === "events") {
+          return {
+            select: () => ({
+              eq: () => ({
+                is: () => ({
+                  maybeSingle: () =>
+                    Promise.resolve({
+                      data: eventExists ? { id: eventId } : null,
+                      error: null,
+                    }),
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === "vendors") {
+          return {
+            select: () => ({
+              eq: () => ({
+                is: () => ({
+                  maybeSingle: () =>
+                    Promise.resolve({
+                      data: vendorExists ? { id: vendorId } : null,
+                      error: null,
+                    }),
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === "event_vendors") {
+          return {
+            insert: (payload: { status?: string; notes?: string | null }) => ({
+              select: () => ({
+                single: () => {
+                  if (forceDuplicateError) {
+                    return Promise.resolve({
+                      data: null,
+                      error: { code: "23505", message: "duplicate key value" },
+                    });
+                  }
+                  hasLink = true;
+                  return Promise.resolve({
+                    data: {
+                      id: linkId,
+                      event_id: eventId,
+                      vendor_id: vendorId,
+                      status: payload.status ?? "pending_quote",
+                      notes: payload.notes ?? null,
+                    },
+                    error: null,
+                  });
+                },
+              }),
+            }),
+            select: () => ({
+              eq: () => ({
+                eq: () => ({
+                  maybeSingle: () =>
+                    Promise.resolve({
+                      data: hasLink
+                        ? {
+                            id: linkId,
+                            event_id: eventId,
+                            vendor_id: vendorId,
+                            status: "pending_quote",
+                            notes: null,
+                          }
+                        : null,
+                      error: null,
+                    }),
+                }),
+              }),
+            }),
+            delete: () => ({
+              eq: () => {
+                hasLink = false;
+                return Promise.resolve({ error: null });
+              },
+            }),
+          };
+        }
+        if (table === "audit_logs") {
+          return {
+            insert: (row: { action: string }) => {
+              auditActions.push(row.action);
+              return Promise.resolve({ error: null });
+            },
+          };
+        }
+        return {};
+      },
+    } as unknown as TypedSupabaseClient;
+
+    const app = createApp({ env: TEST_ENV, logger, authService });
+    app.route(
+      "/test-events",
+      createEventsRouter({
+        env: TEST_ENV,
+        logger,
+        authService,
+        adminSupabase: mockAdmin,
+      }),
+    );
+
+    // Coordinator forbidden on POST & DELETE
+    const coordLink = await app.request(`/test-events/${eventId}/vendors`, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer coord-token",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ vendorId }),
+    });
+    expect(coordLink.status).toBe(403);
+
+    const coordUnlink = await app.request(
+      `/test-events/${eventId}/vendors/${vendorId}`,
+      {
+        method: "DELETE",
+        headers: { Authorization: "Bearer coord-token" },
+      },
+    );
+    expect(coordUnlink.status).toBe(403);
+
+    // 404 when event does not exist
+    eventExists = false;
+    const missingEventLink = await app.request(`/test-events/${eventId}/vendors`, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer admin-token",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ vendorId }),
+    });
+    expect(missingEventLink.status).toBe(404);
+    eventExists = true;
+
+    // 404 when vendor does not exist
+    vendorExists = false;
+    const missingVendorLink = await app.request(`/test-events/${eventId}/vendors`, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer admin-token",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ vendorId: missingVendorId }),
+    });
+    expect(missingVendorLink.status).toBe(404);
+    vendorExists = true;
+
+    // 201 on valid link + audit log
+    const created = await app.request(`/test-events/${eventId}/vendors`, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer admin-token",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ vendorId, status: "confirmed", notes: "Stage decor" }),
+    });
+    expect(created.status).toBe(201);
+    const createdBody = (await created.json()) as {
+      linkId: string;
+      eventId: string;
+      vendorId: string;
+      status: string;
+      notes: string | null;
+    };
+    expect(createdBody).toEqual({
+      linkId,
+      eventId,
+      vendorId,
+      status: "confirmed",
+      notes: "Stage decor",
+    });
+    expect(auditActions).toContain("event.vendor_linked");
+
+    // 409 VENDOR_ALREADY_LINKED on duplicate (23505)
+    forceDuplicateError = true;
+    const duplicate = await app.request(`/test-events/${eventId}/vendors`, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer admin-token",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ vendorId }),
+    });
+    expect(duplicate.status).toBe(409);
+    const dupBody = (await duplicate.json()) as { error: { code: string } };
+    expect(dupBody.error.code).toBe(ERROR_CODES.VENDOR_ALREADY_LINKED);
+    forceDuplicateError = false;
+
+    // 200 ActionSuccessResponseSchema on unlink + audit log
+    const unlinked = await app.request(
+      `/test-events/${eventId}/vendors/${vendorId}`,
+      {
+        method: "DELETE",
+        headers: { Authorization: "Bearer admin-token" },
+      },
+    );
+    expect(unlinked.status).toBe(200);
+    const unlinkedBody = (await unlinked.json()) as { ok: boolean; message: string };
+    expect(unlinkedBody.ok).toBe(true);
+    expect(auditActions).toContain("event.vendor_unlinked");
+
+    // 404 when link does not exist
+    const missingLink = await app.request(
+      `/test-events/${eventId}/vendors/${vendorId}`,
+      {
+        method: "DELETE",
+        headers: { Authorization: "Bearer admin-token" },
+      },
+    );
+    expect(missingLink.status).toBe(404);
   });
 });
