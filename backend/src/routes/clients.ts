@@ -249,6 +249,48 @@ export function createSupabaseClientsService(
         requestId: requestMeta.requestId,
       });
 
+      try {
+        const { data: activeAdmins, error: adminsErr } = await admin
+          .from("staff_profiles")
+          .select("id")
+          .eq("role_tier", "admin")
+          .eq("status", "active")
+          .is("deleted_at", null);
+
+        if (adminsErr) {
+          deps.logger.warn(
+            { err: adminsErr, clientId: created.id },
+            "Failed to query active admins for new client notification",
+          );
+        } else if (activeAdmins && activeAdmins.length > 0) {
+          const notifications: Database["public"]["Tables"]["notifications"]["Insert"][] =
+            activeAdmins.map((staff) => ({
+              recipient_id: staff.id,
+              actor_id: actor.userId,
+              category: "client_created",
+              title: `New Client Created: ${created.full_name}`,
+              body: `${created.full_name} (${created.client_code}) was added.`,
+              target_type: "client",
+              target_id: created.id,
+              target_code: created.client_code,
+            }));
+          const { error: notifErr } = await admin
+            .from("notifications")
+            .insert(notifications);
+          if (notifErr) {
+            deps.logger.warn(
+              { err: notifErr, clientId: created.id },
+              "Failed to insert new client notifications for admins",
+            );
+          }
+        }
+      } catch (notifErr) {
+        deps.logger.warn(
+          { err: notifErr, clientId: created.id },
+          "Unexpected error dispatching new client notifications",
+        );
+      }
+
       return {
         id: created.id,
         clientCode: created.client_code,
@@ -306,6 +348,8 @@ export function createSupabaseClientsService(
       let financialVisibility: ClientDetailResponse["financialVisibility"] =
         "hidden";
       let financialOverview: ClientDetailResponse["financialOverview"] = null;
+      let financialOverviewByCurrency: ClientDetailResponse["financialOverviewByCurrency"] =
+        [];
       let paymentSummary: ClientDetailResponse["paymentSummary"] = null;
       let paymentHistory: ClientDetailResponse["paymentHistory"] = [];
 
@@ -324,33 +368,51 @@ export function createSupabaseClientsService(
             .order("payment_date", { ascending: false }),
         ]);
 
-        const summaryList = summaries ?? [];
-        const totalAgreed = summaryList.reduce(
-          (acc, s) => acc + Number(s.agreed_amount),
-          0,
-        );
-        const totalPaid = summaryList.reduce(
-          (acc, s) => acc + Number(s.net_paid),
-          0,
-        );
-        const totalOutstanding = summaryList.reduce(
-          (acc, s) => acc + Number(s.remaining_balance),
-          0,
-        );
-        const pct =
-          totalAgreed <= 0
-            ? 0
-            : Math.round(Math.min(100, (totalPaid / totalAgreed) * 100) * 10) /
-              10;
-        const primaryCurrency: CurrencyCode =
-          summaryList[0]?.currency ?? actor.studio.defaultCurrency;
+        const byCur = new Map<
+          CurrencyCode,
+          { agreed: number; paid: number; remaining: number }
+        >();
+        for (const s of summaries ?? []) {
+          const entry = byCur.get(s.currency) ?? {
+            agreed: 0,
+            paid: 0,
+            remaining: 0,
+          };
+          entry.agreed += Number(s.agreed_amount);
+          entry.paid += Number(s.net_paid);
+          entry.remaining += Number(s.remaining_balance);
+          byCur.set(s.currency, entry);
+        }
 
-        financialOverview = {
-          currency: primaryCurrency,
-          agreedAmount: totalAgreed.toFixed(2),
-          totalPaid: totalPaid.toFixed(2),
-          outstandingBalance: totalOutstanding.toFixed(2),
-          paidPercentage: pct,
+        financialOverviewByCurrency = [...byCur.entries()].map(
+          ([currency, v]) => ({
+            currency,
+            agreedAmount: v.agreed.toFixed(2),
+            totalPaid: v.paid.toFixed(2),
+            outstandingBalance: v.remaining.toFixed(2),
+            paidPercentage:
+              v.agreed <= 0
+                ? 0
+                : Math.round(Math.min(100, (v.paid / v.agreed) * 100) * 10) /
+                  10,
+          }),
+        );
+
+        const preferredCurrency: CurrencyCode = byCur.has(
+          actor.studio.defaultCurrency,
+        )
+          ? actor.studio.defaultCurrency
+          : (financialOverviewByCurrency[0]?.currency ??
+            actor.studio.defaultCurrency);
+
+        financialOverview = financialOverviewByCurrency.find(
+          (f) => f.currency === preferredCurrency,
+        ) ?? {
+          currency: preferredCurrency,
+          agreedAmount: "0.00",
+          totalPaid: "0.00",
+          outstandingBalance: "0.00",
+          paidPercentage: 0,
         };
 
         const bookingMap = new Map(bookingList.map((b) => [b.id, b]));
@@ -438,6 +500,7 @@ export function createSupabaseClientsService(
         },
         financialVisibility,
         financialOverview,
+        financialOverviewByCurrency,
         paymentSummary,
         paymentHistory,
         relatedEnquiries: (enquiries ?? []).map((e) => ({

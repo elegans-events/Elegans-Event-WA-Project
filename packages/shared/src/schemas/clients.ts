@@ -80,20 +80,21 @@ export const ClientsListResponseSchema = z.object({
   }),
 });
 
+export const ClientCurrencyFinancialOverviewSchema = z.object({
+  currency: CurrencyCodeSchema,
+  agreedAmount: z.string(),
+  totalPaid: z.string(),
+  outstandingBalance: z.string(),
+  paidPercentage: z.number(),
+});
+
 export const ClientDetailResponseSchema = z.object({
   client: ClientListItemSchema.extend({
     notes: z.string().nullable(),
   }),
   financialVisibility: z.enum(["full_ledger", "status_summary", "hidden"]),
-  financialOverview: z
-    .object({
-      currency: CurrencyCodeSchema,
-      agreedAmount: z.string(),
-      totalPaid: z.string(),
-      outstandingBalance: z.string(),
-      paidPercentage: z.number(),
-    })
-    .nullable(),
+  financialOverview: ClientCurrencyFinancialOverviewSchema.nullable(),
+  financialOverviewByCurrency: z.array(ClientCurrencyFinancialOverviewSchema),
   paymentSummary: z
     .object({
       depositStatus: z.enum(["not_paid", "deposit_received", "settled"]),

@@ -11,8 +11,10 @@ import { createApp } from "../../src/app.js";
 import { parseEnv } from "../../src/env.js";
 import { AppError } from "../../src/lib/errors.js";
 import { createLogger } from "../../src/lib/logger.js";
+import type { TypedSupabaseClient } from "../../src/lib/supabase.js";
 import {
   createClientsRouter,
+  createSupabaseClientsService,
   type ClientDetailResponse,
   type ClientsService,
 } from "../../src/routes/clients.js";
@@ -167,6 +169,7 @@ describe("Phase 2 Clients Financial Projection & Vendors Routes", () => {
           },
           financialVisibility: "hidden",
           financialOverview: null,
+          financialOverviewByCurrency: [],
           paymentSummary: null,
           paymentHistory: [],
           relatedEnquiries: [],
@@ -183,6 +186,7 @@ describe("Phase 2 Clients Financial Projection & Vendors Routes", () => {
             outstandingBalance: "600000.00",
             paidPercentage: 67.6,
           };
+          base.financialOverviewByCurrency = [base.financialOverview];
           base.paymentHistory = [
             {
               id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
@@ -441,5 +445,338 @@ describe("Phase 2 Clients Financial Projection & Vendors Routes", () => {
     expect((await linkDup.json()).error.code).toBe(
       ERROR_CODES.VENDOR_ALREADY_LINKED,
     );
+  });
+
+  it("separates multi-currency client bookings instead of summing USD and PKR together", async () => {
+    const mockUserSupabase = {
+      from: (table: string) => {
+        if (table === "clients") {
+          return {
+            select: () => ({
+              eq: () => ({
+                is: () => ({
+                  maybeSingle: () =>
+                    Promise.resolve({
+                      data: {
+                        id: "c-1",
+                        client_code: "CL-1001",
+                        full_name: "Multi Currency Client",
+                        email: "mc@example.com",
+                        phone: "+92300",
+                        address: null,
+                        area: null,
+                        notes: null,
+                        is_vip: true,
+                        created_at: "2026-12-01T00:00:00Z",
+                        updated_at: "2026-12-01T00:00:00Z",
+                      },
+                      error: null,
+                    }),
+                }),
+              }),
+            }),
+          };
+        }
+        return {
+          select: () => ({
+            eq: () => ({
+              is: () => ({
+                order: () =>
+                  Promise.resolve({
+                    data:
+                      table === "bookings"
+                        ? [
+                            {
+                              id: "b-usd",
+                              booking_code: "BK-1",
+                              title: "London Dinner",
+                              event_type: "Dinner",
+                              event_date: "2027-01-01",
+                              status: "confirmed",
+                            },
+                            {
+                              id: "b-pkr",
+                              booking_code: "BK-2",
+                              title: "Karachi Barat",
+                              event_type: "Wedding",
+                              event_date: "2027-02-01",
+                              status: "confirmed",
+                            },
+                          ]
+                        : [],
+                    error: null,
+                  }),
+              }),
+            }),
+          }),
+        };
+      },
+    } as unknown as TypedSupabaseClient;
+
+    const mockAdmin = {
+      from: (table: string) => {
+        if (table === "booking_financial_summary") {
+          return {
+            select: () => ({
+              eq: () =>
+                Promise.resolve({
+                  data: [
+                    {
+                      booking_id: "b-usd",
+                      currency: "USD",
+                      agreed_amount: "1000.00",
+                      net_paid: "500.00",
+                      remaining_balance: "500.00",
+                      balance_due_date: "2026-12-20",
+                    },
+                    {
+                      booking_id: "b-pkr",
+                      currency: "PKR",
+                      agreed_amount: "200000.00",
+                      net_paid: "100000.00",
+                      remaining_balance: "100000.00",
+                      balance_due_date: "2027-01-20",
+                    },
+                  ],
+                  error: null,
+                }),
+              in: () =>
+                Promise.resolve({
+                  data: [
+                    {
+                      booking_id: "b-usd",
+                      currency: "USD",
+                      agreed_amount: "1000.00",
+                      net_paid: "500.00",
+                      remaining_balance: "500.00",
+                      balance_due_date: "2026-12-20",
+                    },
+                    {
+                      booking_id: "b-pkr",
+                      currency: "PKR",
+                      agreed_amount: "200000.00",
+                      net_paid: "100000.00",
+                      remaining_balance: "100000.00",
+                      balance_due_date: "2027-01-20",
+                    },
+                  ],
+                  error: null,
+                }),
+            }),
+          };
+        }
+        return {
+          select: () => ({
+            eq: () => ({
+              order: () => Promise.resolve({ data: [], error: null }),
+            }),
+          }),
+        };
+      },
+    } as unknown as TypedSupabaseClient;
+
+    const svc = createSupabaseClientsService({
+      env: TEST_ENV,
+      logger: createLogger("silent", "test"),
+      adminSupabase: mockAdmin,
+    });
+
+    const detail = await svc.getClientDetail({
+      id: "c-1",
+      actor: makeAuth({ studio: { ...makeAuth().studio, defaultCurrency: "PKR" } }),
+      userSupabase: mockUserSupabase,
+    });
+
+    expect(detail?.financialOverview?.currency).toBe("PKR");
+    expect(detail?.financialOverview?.agreedAmount).toBe("200000.00");
+    expect(detail?.financialOverview?.totalPaid).toBe("100000.00");
+    expect(detail?.financialOverview?.outstandingBalance).toBe("100000.00");
+    expect(detail?.financialOverviewByCurrency).toEqual([
+      {
+        currency: "USD",
+        agreedAmount: "1000.00",
+        totalPaid: "500.00",
+        outstandingBalance: "500.00",
+        paidPercentage: 50,
+      },
+      {
+        currency: "PKR",
+        agreedAmount: "200000.00",
+        totalPaid: "100000.00",
+        outstandingBalance: "100000.00",
+        paidPercentage: 50,
+      },
+    ]);
+
+    // When defaultCurrency has no bookings, falls back to first currency bucket
+    const gbpDetail = await svc.getClientDetail({
+      id: "c-1",
+      actor: makeAuth({ studio: { ...makeAuth().studio, defaultCurrency: "GBP" } }),
+      userSupabase: mockUserSupabase,
+    });
+    expect(gbpDetail?.financialOverview?.currency).toBe("USD");
+    expect(gbpDetail?.financialOverview?.agreedAmount).toBe("1000.00");
+
+    // Coordinator with payment:read_summary omits raw amounts and financialOverviewByCurrency
+    const coordDetail = await svc.getClientDetail({
+      id: "c-1",
+      actor: makeAuth({
+        userId: "33333333-3333-4333-8333-333333333333",
+        roleTier: "coordinator",
+        permissions: [
+          ...DEFAULT_COORDINATOR_PERMISSIONS,
+          PERMISSIONS.PAYMENT_READ_SUMMARY,
+        ],
+      }),
+      userSupabase: mockUserSupabase,
+    });
+    expect(coordDetail?.financialVisibility).toBe("status_summary");
+    expect(coordDetail?.financialOverview).toBeNull();
+    expect(coordDetail?.financialOverviewByCurrency).toEqual([]);
+    expect(coordDetail?.paymentHistory).toEqual([]);
+  });
+
+  it("emits 'New Client Created' notifications to active admins without failing on notification insert error", async () => {
+    const insertedNotifications: Array<Record<string, unknown>> = [];
+    const staffFilters: Array<[string, unknown]> = [];
+
+    const mockUserSupabase = {
+      from: (table: string) => {
+        if (table === "clients") {
+          return {
+            insert: () => ({
+              select: () => ({
+                single: () =>
+                  Promise.resolve({
+                    data: {
+                      id: "c-new-1",
+                      client_code: "CL-2001",
+                      full_name: "Zainab & Omar",
+                      email: "zainab.omar@example.com",
+                      phone: "+92 300 5551234",
+                      address: null,
+                      area: "Clifton",
+                      notes: null,
+                      is_vip: false,
+                      created_at: "2026-12-07T00:00:00Z",
+                      updated_at: "2026-12-07T00:00:00Z",
+                    },
+                    error: null,
+                  }),
+              }),
+            }),
+          };
+        }
+        return {};
+      },
+    } as unknown as TypedSupabaseClient;
+
+    const makeMockAdmin = (failNotificationInsert: boolean) =>
+      ({
+        from: (table: string) => {
+          if (table === "audit_logs") {
+            return {
+              insert: () => Promise.resolve({ error: null }),
+            };
+          }
+          if (table === "staff_profiles") {
+            return {
+              select: () => ({
+                eq: (col: string, val: unknown) => {
+                  staffFilters.push([col, val]);
+                  return {
+                    eq: (col2: string, val2: unknown) => {
+                      staffFilters.push([col2, val2]);
+                      return {
+                        is: (col3: string, val3: unknown) => {
+                          staffFilters.push([col3, val3]);
+                          return Promise.resolve({
+                            data: [
+                              { id: "admin-1" },
+                              { id: "admin-2" },
+                            ],
+                            error: null,
+                          });
+                        },
+                      };
+                    },
+                  };
+                },
+              }),
+            };
+          }
+          if (table === "notifications") {
+            return {
+              insert: (rows: Array<Record<string, unknown>>) => {
+                if (failNotificationInsert) {
+                  return Promise.resolve({
+                    error: { message: "transient notification error" },
+                  });
+                }
+                insertedNotifications.push(...rows);
+                return Promise.resolve({ error: null });
+              },
+            };
+          }
+          return {};
+        },
+      }) as unknown as TypedSupabaseClient;
+
+    const svc = createSupabaseClientsService({
+      env: TEST_ENV,
+      logger: createLogger("silent", "test"),
+      adminSupabase: makeMockAdmin(false),
+    });
+
+    const created = await svc.createClient({
+      input: {
+        fullName: "Zainab & Omar",
+        email: "zainab.omar@example.com",
+        phone: "+92 300 5551234",
+        area: "Clifton",
+        isVip: false,
+      },
+      actor: makeAuth(),
+      userSupabase: mockUserSupabase,
+      requestMeta: { ip: "127.0.0.1", userAgent: null, requestId: "req-1" },
+    });
+
+    expect(created.id).toBe("c-new-1");
+    expect(staffFilters).toEqual([
+      ["role_tier", "admin"],
+      ["status", "active"],
+      ["deleted_at", null],
+    ]);
+    expect(insertedNotifications).toHaveLength(2);
+    expect(insertedNotifications[0]).toMatchObject({
+      recipient_id: "admin-1",
+      actor_id: "11111111-1111-4111-8111-111111111111",
+      category: "client_created",
+      title: "New Client Created: Zainab & Omar",
+      target_type: "client",
+      target_id: "c-new-1",
+      target_code: "CL-2001",
+    });
+
+    // Notification failure must NOT fail client creation
+    const svcWithFailingNotif = createSupabaseClientsService({
+      env: TEST_ENV,
+      logger: createLogger("silent", "test"),
+      adminSupabase: makeMockAdmin(true),
+    });
+
+    const createdDespiteNotifErr = await svcWithFailingNotif.createClient({
+      input: {
+        fullName: "Zainab & Omar",
+        email: "zainab.omar@example.com",
+        phone: "+92 300 5551234",
+        area: "Clifton",
+        isVip: false,
+      },
+      actor: makeAuth(),
+      userSupabase: mockUserSupabase,
+      requestMeta: { ip: "127.0.0.1", userAgent: null, requestId: "req-2" },
+    });
+    expect(createdDespiteNotifErr.id).toBe("c-new-1");
   });
 });
