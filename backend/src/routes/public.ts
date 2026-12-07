@@ -604,6 +604,10 @@ const updateGalleryItemRoute = createRoute({
       description: "Gallery item not found",
       content: { "application/json": { schema: ErrorEnvelopeSchema } },
     },
+    422: {
+      description: "Validation error",
+      content: { "application/json": { schema: ErrorEnvelopeSchema } },
+    },
   },
 });
 
@@ -624,6 +628,10 @@ const deleteGalleryItemRoute = createRoute({
       description: "Gallery item not found",
       content: { "application/json": { schema: ErrorEnvelopeSchema } },
     },
+    422: {
+      description: "Validation error",
+      content: { "application/json": { schema: ErrorEnvelopeSchema } },
+    },
   },
 });
 
@@ -640,21 +648,31 @@ async function verifyTurnstileToken(
     });
   }
 
-  let response: Response;
+  let body: { success?: boolean };
   try {
     const formBody = new URLSearchParams({
       secret: secretKey,
       response: token,
       remoteip: remoteIp,
     });
-    response = await fetch(
+    const response = await fetch(
       "https://challenges.cloudflare.com/turnstile/v0/siteverify",
       {
         method: "POST",
         body: formBody,
+        signal: AbortSignal.timeout(5000),
       },
     );
+    if (!response.ok) {
+      throw new AppError({
+        code: ERROR_CODES.VALIDATION_ERROR,
+        status: 422,
+        message: "Security verification failed. Please try again.",
+      });
+    }
+    body = (await response.json()) as { success?: boolean };
   } catch (err) {
+    if (err instanceof AppError) throw err;
     throw new AppError({
       code: ERROR_CODES.VALIDATION_ERROR,
       status: 422,
@@ -663,15 +681,6 @@ async function verifyTurnstileToken(
     });
   }
 
-  if (!response.ok) {
-    throw new AppError({
-      code: ERROR_CODES.VALIDATION_ERROR,
-      status: 422,
-      message: "Security verification failed. Please try again.",
-    });
-  }
-
-  const body = (await response.json()) as { success?: boolean };
   if (!body.success) {
     throw new AppError({
       code: ERROR_CODES.VALIDATION_ERROR,

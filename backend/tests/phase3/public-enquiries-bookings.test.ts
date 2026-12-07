@@ -709,6 +709,130 @@ describe("Phase 3: Public Website, Enquiries & Bookings", () => {
     }
   });
 
+  it("rejects public enquiry with 422 when TURNSTILE_SECRET_KEY is configured and turnstileToken is missing", async () => {
+    const app = new OpenAPIHono<AppBindings>();
+    app.onError(createErrorHandler(createLogger("silent", "test"), false));
+    app.route(
+      "/api/public",
+      createPublicRouter({
+        env: parseEnv({
+          NODE_ENV: "test",
+          PORT: "4000",
+          LOG_LEVEL: "silent",
+          FRONTEND_ORIGIN: "http://localhost:3000",
+          ENABLE_OPENAPI_DOCS: "false",
+          SUPABASE_URL: "https://example.supabase.co",
+          SUPABASE_ANON_KEY: "anon-key-placeholder-at-least-20-chars",
+          SUPABASE_SERVICE_ROLE_KEY: "service-role-placeholder-at-least-20-chars",
+          DATABASE_URL: "postgresql://postgres:secret@localhost:6543/postgres",
+          INVITE_TOKEN_SECRET: "12345678901234567890123456789012",
+          TURNSTILE_SECRET_KEY: "turnstile-secret-test-key",
+        }),
+        logger: createLogger("silent", "test"),
+      }),
+    );
+
+    const res = await app.request("/api/public/enquiries", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-forwarded-for": "198.51.100.78",
+      },
+      body: JSON.stringify({
+        fullName: "Nadia Malik",
+        email: "nadia@example.com",
+        phone: "+92 300 4445566",
+        eventType: "Wedding",
+        message: "Outdoor floral reception inquiry for 300 guests.",
+      }),
+    });
+    expect(res.status).toBe(422);
+  });
+
+  it("accepts public enquiry with 201 when TURNSTILE_SECRET_KEY is configured and Turnstile returns success: true", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({ success: true }), { status: 200 }),
+    );
+    try {
+      const app = new OpenAPIHono<AppBindings>();
+      app.onError(createErrorHandler(createLogger("silent", "test"), false));
+      const stubService: PublicAndGalleryService = {
+        submitPublicEnquiry: () =>
+          Promise.resolve({
+            acceptedSilently: false,
+            enquiryCode: "ENQ-2026-099",
+            message: "Received",
+          }),
+        listPublicGallery: () => Promise.resolve({ items: [] }),
+        createGalleryUploadUrl: () =>
+          Promise.resolve({
+            uploadUrl: "https://example.supabase.co/upload",
+            storagePath: "gallery/weddings/test.jpg",
+            expiresInSeconds: 7200,
+          }),
+        createGalleryItem: ({ input }) =>
+          Promise.resolve({
+            id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+            title: input.title,
+            locationLabel: input.locationLabel,
+            category: input.category,
+            subTag: input.subTag ?? null,
+            storagePath: input.storagePath,
+            publicUrl: input.storagePath,
+            isFeatured: input.isFeatured,
+            isPublished: input.isPublished,
+            displayOrder: input.displayOrder,
+            createdAt: "2026-12-01T10:00:00Z",
+          }),
+        updateGalleryItem: () => Promise.reject(new Error("unused")),
+        deleteGalleryItem: () => Promise.resolve(),
+      };
+
+      app.route(
+        "/api/public",
+        createPublicRouter(
+          {
+            env: parseEnv({
+              NODE_ENV: "test",
+              PORT: "4000",
+              LOG_LEVEL: "silent",
+              FRONTEND_ORIGIN: "http://localhost:3000",
+              ENABLE_OPENAPI_DOCS: "false",
+              SUPABASE_URL: "https://example.supabase.co",
+              SUPABASE_ANON_KEY: "anon-key-placeholder-at-least-20-chars",
+              SUPABASE_SERVICE_ROLE_KEY:
+                "service-role-placeholder-at-least-20-chars",
+              DATABASE_URL: "postgresql://postgres:secret@localhost:6543/postgres",
+              INVITE_TOKEN_SECRET: "12345678901234567890123456789012",
+              TURNSTILE_SECRET_KEY: "turnstile-secret-test-key",
+            }),
+            logger: createLogger("silent", "test"),
+          },
+          stubService,
+        ),
+      );
+
+      const res = await app.request("/api/public/enquiries", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-forwarded-for": "198.51.100.79",
+        },
+        body: JSON.stringify({
+          fullName: "Nadia Malik",
+          email: "nadia@example.com",
+          phone: "+92 300 4445566",
+          eventType: "Wedding",
+          message: "Outdoor floral reception inquiry for 300 guests.",
+          turnstileToken: "valid-token",
+        }),
+      });
+      expect(res.status).toBe(201);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it("updates curated gallery item via PATCH /api/gallery/:id for admins and blocks coordinators", async () => {
     const { authService } = buildAuthDeps();
     const logger = createLogger("silent", "test");
