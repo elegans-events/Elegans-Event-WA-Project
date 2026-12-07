@@ -754,12 +754,62 @@ export function createSupabasePaymentsService(
         requestId: requestMeta.requestId,
       });
 
+      const balanceBefore = Number(payload.balanceBefore ?? "0").toFixed(2);
+      const balanceAfter = Number(payload.balanceAfter ?? "0").toFixed(2);
+
+      if (input.sendReceipt === true) {
+        try {
+          const [{ data: client }, { data: booking }, { data: studio }] =
+            await Promise.all([
+              admin
+                .from("clients")
+                .select("full_name, email")
+                .eq("id", createdRow.client_id)
+                .maybeSingle(),
+              admin
+                .from("bookings")
+                .select("booking_code, title")
+                .eq("id", createdRow.booking_id)
+                .maybeSingle(),
+              admin
+                .from("studio_settings")
+                .select("studio_name, support_email")
+                .eq("singleton_key", true)
+                .maybeSingle(),
+            ]);
+
+          if (client?.email) {
+            await deps.emailSender?.sendPaymentReceiptEmail?.({
+              to: client.email,
+              clientName: client.full_name ?? hydrated.clientName,
+              receiptCode: payload.receiptCode,
+              paymentCode: hydrated.paymentCode,
+              bookingCode: booking?.booking_code ?? hydrated.bookingCode,
+              bookingTitle: booking?.title ?? hydrated.bookingTitle,
+              paymentType: hydrated.paymentType,
+              currency: hydrated.currency,
+              amount: hydrated.amount,
+              paymentDate: hydrated.paymentDate,
+              paymentMethod: hydrated.paymentMethod,
+              balanceAfter,
+              studioName: studio?.studio_name ?? "Élégans Events",
+              supportEmail: studio?.support_email ?? null,
+            });
+          }
+        } catch (emailErr) {
+          deps.logger.error(
+            { err: emailErr, receiptCode: payload.receiptCode },
+            "Payment recorded, but receipt email dispatch failed",
+          );
+        }
+      }
+
       return {
         ok: true,
         payment: hydrated,
         receiptCode: payload.receiptCode,
-        balanceBefore: Number(payload.balanceBefore ?? "0").toFixed(2),
-        balanceAfter: Number(payload.balanceAfter ?? "0").toFixed(2),
+        balanceBefore,
+        balanceAfter,
       };
     },
 

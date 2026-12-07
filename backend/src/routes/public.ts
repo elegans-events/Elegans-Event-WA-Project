@@ -15,6 +15,8 @@ import {
   type PublicEnquiryRequest,
   PublicEnquiryRequestSchema,
   PublicEnquiryResponseSchema,
+  type UpdateGalleryItemRequest,
+  UpdateGalleryItemRequestSchema,
   UuidSchema,
 } from "@elegans/shared";
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
@@ -59,6 +61,12 @@ export interface PublicAndGalleryService {
   }>;
   createGalleryItem(params: {
     input: CreateGalleryItemRequest;
+    actor: AuthContext;
+    requestMeta: RequestMeta;
+  }): Promise<GalleryItem>;
+  updateGalleryItem(params: {
+    id: string;
+    input: UpdateGalleryItemRequest;
     actor: AuthContext;
     requestMeta: RequestMeta;
   }): Promise<GalleryItem>;
@@ -365,6 +373,69 @@ export function createSupabasePublicAndGalleryService(
       return mapGalleryRow(created);
     },
 
+    async updateGalleryItem({ id, input, actor, requestMeta }) {
+      const admin = requireAdminClient();
+
+      const { data: existing } = await admin
+        .from("gallery_items")
+        .select("*")
+        .eq("id", id)
+        .maybeSingle();
+
+      if (!existing) {
+        throw new AppError({
+          code: ERROR_CODES.RESOURCE_NOT_FOUND,
+          status: 404,
+          message: "Gallery item was not found.",
+        });
+      }
+
+      const patch: Database["public"]["Tables"]["gallery_items"]["Update"] = {};
+      if (input.title !== undefined) patch.title = input.title;
+      if (input.locationLabel !== undefined)
+        patch.location_label = input.locationLabel;
+      if (input.category !== undefined) patch.category = input.category;
+      if (input.subTag !== undefined) patch.sub_tag = input.subTag;
+      if (input.isFeatured !== undefined) patch.is_featured = input.isFeatured;
+      if (input.isPublished !== undefined)
+        patch.is_published = input.isPublished;
+      if (input.displayOrder !== undefined)
+        patch.display_order = input.displayOrder;
+
+      if (Object.keys(patch).length === 0) {
+        return mapGalleryRow(existing);
+      }
+
+      const { data: updated, error: updErr } = await admin
+        .from("gallery_items")
+        .update(patch)
+        .eq("id", existing.id)
+        .select("*")
+        .single();
+
+      if (updErr || !updated) {
+        throw new AppError({
+          code: ERROR_CODES.INTERNAL_ERROR,
+          status: 500,
+          message: "Failed to update gallery item.",
+          cause: updErr,
+        });
+      }
+
+      await writeAuditLog(admin, deps.logger, {
+        actorId: actor.userId,
+        action: "gallery.item_updated",
+        targetType: "gallery_items",
+        targetId: updated.id,
+        metadata: { updatedFields: Object.keys(patch) },
+        ipAddress: requestMeta.ip,
+        userAgent: requestMeta.userAgent,
+        requestId: requestMeta.requestId,
+      });
+
+      return mapGalleryRow(updated);
+    },
+
     async deleteGalleryItem({ id, actor, requestMeta }) {
       const admin = requireAdminClient();
 
@@ -508,6 +579,34 @@ const createGalleryItemRoute = createRoute({
   },
 });
 
+const updateGalleryItemRoute = createRoute({
+  method: "patch",
+  path: "/{id}",
+  tags: ["Gallery"],
+  summary: "Update a curated portfolio gallery record (Admin)",
+  request: {
+    params: z.object({ id: UuidSchema }),
+    body: {
+      required: true,
+      content: { "application/json": { schema: UpdateGalleryItemRequestSchema } },
+    },
+  },
+  responses: {
+    200: {
+      description: "Updated gallery item",
+      content: { "application/json": { schema: GalleryItemSchema } },
+    },
+    403: {
+      description: "Admin access required",
+      content: { "application/json": { schema: ErrorEnvelopeSchema } },
+    },
+    404: {
+      description: "Gallery item not found",
+      content: { "application/json": { schema: ErrorEnvelopeSchema } },
+    },
+  },
+});
+
 const deleteGalleryItemRoute = createRoute({
   method: "delete",
   path: "/{id}",
@@ -528,6 +627,60 @@ const deleteGalleryItemRoute = createRoute({
   },
 });
 
+async function verifyTurnstileToken(
+  secretKey: string,
+  token: string | undefined,
+  remoteIp: string,
+): Promise<void> {
+  if (!token || token.trim().length === 0) {
+    throw new AppError({
+      code: ERROR_CODES.VALIDATION_ERROR,
+      status: 422,
+      message: "Security verification token is required.",
+    });
+  }
+
+  let response: Response;
+  try {
+    const formBody = new URLSearchParams({
+      secret: secretKey,
+      response: token,
+      remoteip: remoteIp,
+    });
+    response = await fetch(
+      "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+      {
+        method: "POST",
+        body: formBody,
+      },
+    );
+  } catch (err) {
+    throw new AppError({
+      code: ERROR_CODES.VALIDATION_ERROR,
+      status: 422,
+      message: "Security verification failed. Please try again.",
+      cause: err,
+    });
+  }
+
+  if (!response.ok) {
+    throw new AppError({
+      code: ERROR_CODES.VALIDATION_ERROR,
+      status: 422,
+      message: "Security verification failed. Please try again.",
+    });
+  }
+
+  const body = (await response.json()) as { success?: boolean };
+  if (!body.success) {
+    throw new AppError({
+      code: ERROR_CODES.VALIDATION_ERROR,
+      status: 422,
+      message: "Security verification failed. Please try again.",
+    });
+  }
+}
+
 export function createPublicRouter(
   deps: AppDependencies,
   service: PublicAndGalleryService = createSupabasePublicAndGalleryService(deps),
@@ -545,7 +698,15 @@ export function createPublicRouter(
 
   router.openapi(submitPublicEnquiryRoute, async (c) => {
     const input = c.req.valid("json");
+    const ip = extractClientIp(c);
     if (!input.website || input.website.trim().length === 0) {
+      if (deps.env.TURNSTILE_SECRET_KEY) {
+        await verifyTurnstileToken(
+          deps.env.TURNSTILE_SECRET_KEY,
+          input.turnstileToken,
+          ip,
+        );
+      }
       await enforceEmailRateLimit(
         rateLimiter,
         RATE_LIMIT_POLICIES.PUBLIC_ENQUIRY_EMAIL,
@@ -555,7 +716,7 @@ export function createPublicRouter(
     const result = await service.submitPublicEnquiry({
       input,
       requestMeta: {
-        ip: extractClientIp(c),
+        ip,
         userAgent: c.req.header("user-agent") ?? null,
         requestId: c.get("requestId"),
       },
@@ -621,6 +782,23 @@ export function createGalleryRouter(
       },
     });
     return c.json(created, 201);
+  });
+
+  router.openapi(updateGalleryItemRoute, async (c) => {
+    const auth = c.get("auth")!;
+    const { id } = c.req.valid("param");
+    const input = c.req.valid("json");
+    const updated = await service.updateGalleryItem({
+      id,
+      input,
+      actor: auth,
+      requestMeta: {
+        ip: extractClientIp(c),
+        userAgent: c.req.header("user-agent") ?? null,
+        requestId: c.get("requestId"),
+      },
+    });
+    return c.json(updated, 200);
   });
 
   router.openapi(deleteGalleryItemRoute, async (c) => {

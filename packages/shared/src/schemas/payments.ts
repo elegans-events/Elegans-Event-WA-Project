@@ -42,6 +42,7 @@ export const RecordManualPaymentRequestSchema = z.object({
   paymentMethod: PaymentMethodSchema,
   referenceNumber: z.string().trim().max(120).optional(),
   notes: z.string().trim().max(1000).optional(),
+  sendReceipt: z.boolean().optional(),
 });
 export type RecordManualPaymentRequest = z.infer<
   typeof RecordManualPaymentRequestSchema

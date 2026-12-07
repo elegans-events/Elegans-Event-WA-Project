@@ -73,3 +73,18 @@ export const CreateGalleryItemRequestSchema = z.object({
 export type CreateGalleryItemRequest = z.infer<
   typeof CreateGalleryItemRequestSchema
 >;
+
+export const UpdateGalleryItemRequestSchema = z
+  .object({
+    title: z.string().trim().min(2).max(160).optional(),
+    locationLabel: z.string().trim().min(2).max(120).optional(),
+    category: GalleryCategorySchema.optional(),
+    subTag: z.string().trim().max(80).nullable().optional(),
+    isFeatured: z.boolean().optional(),
+    isPublished: z.boolean().optional(),
+    displayOrder: z.number().int().optional(),
+  })
+  .strict();
+export type UpdateGalleryItemRequest = z.infer<
+  typeof UpdateGalleryItemRequestSchema
+>;

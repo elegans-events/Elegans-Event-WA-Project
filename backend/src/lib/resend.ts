@@ -87,6 +87,23 @@ export interface BookingStatusEmailPayload {
   portalUrl: string;
 }
 
+export interface PaymentReceiptEmailPayload {
+  to: string;
+  clientName: string;
+  receiptCode: string;
+  paymentCode: string;
+  bookingCode: string;
+  bookingTitle: string;
+  paymentType: string;
+  currency: string;
+  amount: string;
+  paymentDate: string;
+  paymentMethod: string;
+  balanceAfter: string;
+  studioName: string;
+  supportEmail?: string | null;
+}
+
 export interface EmailSender {
   sendStaffInviteEmail(payload: StaffInviteEmailPayload): Promise<void>;
   sendPublicEnquiryAcknowledgement?(
@@ -99,6 +116,7 @@ export interface EmailSender {
   sendTaskDigestEmail?(payload: TaskDigestEmailPayload): Promise<void>;
   sendShiftReminderEmail?(payload: ShiftReminderEmailPayload): Promise<void>;
   sendBookingStatusEmail?(payload: BookingStatusEmailPayload): Promise<void>;
+  sendPaymentReceiptEmail?(payload: PaymentReceiptEmailPayload): Promise<void>;
 }
 
 function escapeHtml(raw: string): string {
@@ -555,6 +573,94 @@ export function createResendEmailSender(
             toStatus: payload.toStatus,
           },
           "Failed to send booking status email via Resend",
+        );
+      }
+    },
+
+    async sendPaymentReceiptEmail(
+      payload: PaymentReceiptEmailPayload,
+    ): Promise<void> {
+      if (!client) {
+        logger.info(
+          {
+            to: maskEmail(payload.to),
+            receiptCode: payload.receiptCode,
+            bookingCode: payload.bookingCode,
+          },
+          "RESEND_API_KEY not configured; skipping payment receipt email",
+        );
+        return;
+      }
+
+      const safeClient = escapeHtml(payload.clientName);
+      const safeReceipt = escapeHtml(payload.receiptCode);
+      const safePaymentCode = escapeHtml(payload.paymentCode);
+      const safeBookingCode = escapeHtml(payload.bookingCode);
+      const safeBookingTitle = escapeHtml(payload.bookingTitle);
+      const safeType = escapeHtml(payload.paymentType.replaceAll("_", " "));
+      const safeMethod = escapeHtml(payload.paymentMethod.replaceAll("_", " "));
+      const safeCurrency = escapeHtml(payload.currency);
+      const safeAmount = escapeHtml(payload.amount);
+      const safeDate = escapeHtml(payload.paymentDate);
+      const safeBalance = escapeHtml(payload.balanceAfter);
+      const safeStudio = escapeHtml(payload.studioName);
+      const safeSupport = payload.supportEmail
+        ? escapeHtml(payload.supportEmail)
+        : null;
+
+      const supportHtml = safeSupport
+        ? `<p style="font-size:13px; color:#6F6562;">Questions about this receipt? Contact <a href="mailto:${safeSupport}" style="color:#9B5A45;">${safeSupport}</a>.</p>`
+        : "";
+
+      const html = `
+        <div style="font-family: Georgia, serif; background:#FBF8F3; padding:32px; color:#181211;">
+          <div style="max-width:560px; margin:0 auto; background:#FFFFFF; border:1px solid #EDE6DF; border-radius:12px; overflow:hidden;">
+            <div style="background:#181211; color:#FBF8F3; padding:24px 32px;">
+              <div style="font-size:11px; letter-spacing:2px; color:#D4A392; text-transform:uppercase;">${safeStudio}</div>
+              <h1 style="margin:8px 0 0; font-size:22px; font-weight:600;">Payment Receipt: ${safeReceipt}</h1>
+            </div>
+            <div style="padding:28px 32px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; line-height:1.6; color:#332A27;">
+              <p>Dear ${safeClient},</p>
+              <p>Thank you. We have recorded your <strong>${safeType}</strong> for booking <strong>${safeBookingTitle}</strong> (${safeBookingCode}).</p>
+              <table style="width:100%; border-collapse:collapse; margin:20px 0; font-size:14px;">
+                <tr><td style="padding:6px 0; color:#6F6562;">Receipt Code</td><td style="padding:6px 0; text-align:right; font-weight:600;">${safeReceipt}</td></tr>
+                <tr><td style="padding:6px 0; color:#6F6562;">Payment Reference</td><td style="padding:6px 0; text-align:right;">${safePaymentCode}</td></tr>
+                <tr><td style="padding:6px 0; color:#6F6562;">Payment Date</td><td style="padding:6px 0; text-align:right;">${safeDate}</td></tr>
+                <tr><td style="padding:6px 0; color:#6F6562;">Method</td><td style="padding:6px 0; text-align:right; text-transform:capitalize;">${safeMethod}</td></tr>
+                <tr><td style="padding:6px 0; color:#6F6562;">Amount</td><td style="padding:6px 0; text-align:right; font-weight:600;">${safeCurrency} ${safeAmount}</td></tr>
+                <tr><td style="padding:6px 0; border-top:1px solid #EDE6DF; color:#6F6562;">Remaining Balance</td><td style="padding:6px 0; border-top:1px solid #EDE6DF; text-align:right; font-weight:600;">${safeCurrency} ${safeBalance}</td></tr>
+              </table>
+              ${supportHtml}
+            </div>
+          </div>
+        </div>
+      `;
+
+      const text = [
+        `Dear ${payload.clientName},`,
+        `Payment Receipt ${payload.receiptCode} (${payload.paymentCode}) for ${payload.bookingTitle} (${payload.bookingCode}).`,
+        `Amount: ${payload.currency} ${payload.amount} (${payload.paymentType.replaceAll("_", " ")}) via ${payload.paymentMethod.replaceAll("_", " ")} on ${payload.paymentDate}.`,
+        `Remaining Balance: ${payload.currency} ${payload.balanceAfter}.`,
+        ...(payload.supportEmail ? [`Questions? Contact ${payload.supportEmail}.`] : []),
+      ].join("\n\n");
+
+      const { error } = await client.emails.send({
+        from: env.RESEND_FROM_EMAIL,
+        to: payload.to,
+        subject: `Payment Receipt ${payload.receiptCode} — ${payload.studioName}`,
+        html,
+        text,
+      });
+
+      if (error) {
+        logger.error(
+          {
+            err: error,
+            to: maskEmail(payload.to),
+            receiptCode: payload.receiptCode,
+            bookingCode: payload.bookingCode,
+          },
+          "Failed to send payment receipt email via Resend",
         );
       }
     },

@@ -58,6 +58,8 @@ const EnvSchema = z.object({
       "SENTRY_DSN must be empty or a valid URL",
     )
     .optional(),
+  SENTRY_RELEASE: z.string().optional(),
+  TURNSTILE_SECRET_KEY: z.string().min(1).optional(),
   RATE_LIMIT_REDIS_URL: z.string().optional(),
 });
 

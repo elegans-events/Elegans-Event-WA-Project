@@ -4,9 +4,11 @@ import {
   ERROR_CODES,
   PERMISSIONS,
 } from "@elegans/shared";
+import { OpenAPIHono } from "@hono/zod-openapi";
 import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../../src/app.js";
 import { parseEnv } from "../../src/env.js";
+import { createErrorHandler } from "../../src/lib/errors.js";
 import { projectFinancialView } from "../../src/lib/financial-visibility.js";
 import { createLogger } from "../../src/lib/logger.js";
 import { InMemoryRateLimiter } from "../../src/lib/rate-limit.js";
@@ -27,7 +29,7 @@ import {
   createSupabasePublicAndGalleryService,
   type PublicAndGalleryService,
 } from "../../src/routes/public.js";
-import type { AuthContext, AuthServiceAdapter } from "../../src/types.js";
+import type { AppBindings, AuthContext, AuthServiceAdapter } from "../../src/types.js";
 
 const TEST_ENV = parseEnv({
   NODE_ENV: "test",
@@ -178,6 +180,20 @@ describe("Phase 3: Public Website, Enquiries & Bookings", () => {
           isFeatured: input.isFeatured,
           isPublished: input.isPublished,
           displayOrder: input.displayOrder,
+          createdAt: "2026-12-01T10:00:00Z",
+        }),
+      updateGalleryItem: ({ id, input }) =>
+        Promise.resolve({
+          id,
+          title: input.title ?? "Royal Nikah Pavilion",
+          locationLabel: input.locationLabel ?? "Karachi · Clifton",
+          category: input.category ?? "weddings",
+          subTag: input.subTag === undefined ? "Floral Mandap" : input.subTag,
+          storagePath: "gallery/weddings/1.jpg",
+          publicUrl: "gallery/weddings/1.jpg",
+          isFeatured: input.isFeatured ?? true,
+          isPublished: input.isPublished ?? true,
+          displayOrder: input.displayOrder ?? 1,
           createdAt: "2026-12-01T10:00:00Z",
         }),
       deleteGalleryItem: () => Promise.resolve(),
@@ -643,5 +659,168 @@ describe("Phase 3: Public Website, Enquiries & Bookings", () => {
         toStatus: "completed",
       }),
     );
+  });
+
+  it("rejects public enquiry with 422 when TURNSTILE_SECRET_KEY is configured and token verification fails", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({ success: false }), { status: 200 }),
+    );
+    try {
+      const app = new OpenAPIHono<AppBindings>();
+      app.onError(createErrorHandler(createLogger("silent", "test"), false));
+      app.route(
+        "/api/public",
+        createPublicRouter({
+          env: parseEnv({
+            NODE_ENV: "test",
+            PORT: "4000",
+            LOG_LEVEL: "silent",
+            FRONTEND_ORIGIN: "http://localhost:3000",
+            ENABLE_OPENAPI_DOCS: "false",
+            SUPABASE_URL: "https://example.supabase.co",
+            SUPABASE_ANON_KEY: "anon-key-placeholder-at-least-20-chars",
+            SUPABASE_SERVICE_ROLE_KEY: "service-role-placeholder-at-least-20-chars",
+            DATABASE_URL: "postgresql://postgres:secret@localhost:6543/postgres",
+            INVITE_TOKEN_SECRET: "12345678901234567890123456789012",
+            TURNSTILE_SECRET_KEY: "turnstile-secret-test-key",
+          }),
+          logger: createLogger("silent", "test"),
+        }),
+      );
+
+      const res = await app.request("/api/public/enquiries", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-forwarded-for": "198.51.100.77",
+        },
+        body: JSON.stringify({
+          fullName: "Nadia Malik",
+          email: "nadia@example.com",
+          phone: "+92 300 4445566",
+          eventType: "Wedding",
+          message: "Outdoor floral reception inquiry for 300 guests.",
+          turnstileToken: "bad-token",
+        }),
+      });
+      expect(res.status).toBe(422);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("updates curated gallery item via PATCH /api/gallery/:id for admins and blocks coordinators", async () => {
+    const { authService } = buildAuthDeps();
+    const logger = createLogger("silent", "test");
+    const galleryId = "aaaa0000-0000-4000-8000-000000000010";
+    let foundRow: Record<string, unknown> | null = {
+      id: galleryId,
+      title: "Original Title",
+      location_label: "Karachi · DHA",
+      category: "weddings",
+      sub_tag: "Stage",
+      storage_path: "gallery/weddings/10.jpg",
+      is_featured: false,
+      is_published: true,
+      display_order: 2,
+      created_at: "2026-12-01T10:00:00Z",
+    };
+
+    const mockAdmin = {
+      storage: {
+        from: () => ({
+          getPublicUrl: (path: string) => ({
+            data: { publicUrl: `https://cdn.example.com/${path}` },
+          }),
+        }),
+      },
+      from: (table: string) => {
+        if (table === "gallery_items") {
+          return {
+            select: () => ({
+              eq: (_col: string, id: string) => ({
+                maybeSingle: () =>
+                  Promise.resolve({
+                    data: foundRow && foundRow.id === id ? foundRow : null,
+                    error: null,
+                  }),
+              }),
+            }),
+            update: (patch: Record<string, unknown>) => ({
+              eq: () => ({
+                select: () => ({
+                  single: () => {
+                    foundRow = { ...foundRow, ...patch };
+                    return Promise.resolve({ data: foundRow, error: null });
+                  },
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === "audit_logs") {
+          return {
+            insert: () => Promise.resolve({ error: null }),
+          };
+        }
+        return {};
+      },
+    } as unknown as TypedSupabaseClient;
+
+    const app = new OpenAPIHono<AppBindings>();
+    app.onError(createErrorHandler(logger, false));
+    app.route(
+      "/api/gallery",
+      createGalleryRouter(
+        { env: TEST_ENV, logger, authService, adminSupabase: mockAdmin },
+      ),
+    );
+
+    const coordRes = await app.request(`/api/gallery/${galleryId}`, {
+      method: "PATCH",
+      headers: {
+        Authorization: "Bearer coord-token",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ title: "Blocked Update" }),
+    });
+    expect(coordRes.status).toBe(403);
+
+    const adminRes = await app.request(`/api/gallery/${galleryId}`, {
+      method: "PATCH",
+      headers: {
+        Authorization: "Bearer admin-token",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        title: "Updated Pavilion",
+        isFeatured: true,
+        displayOrder: 1,
+      }),
+    });
+    expect(adminRes.status).toBe(200);
+    const updated = (await adminRes.json()) as {
+      id: string;
+      title: string;
+      isFeatured: boolean;
+      displayOrder: number;
+    };
+    expect(updated.id).toBe(galleryId);
+    expect(updated.title).toBe("Updated Pavilion");
+    expect(updated.isFeatured).toBe(true);
+    expect(updated.displayOrder).toBe(1);
+
+    const missingRes = await app.request(
+      "/api/gallery/aaaa0000-0000-4000-8000-000000000099",
+      {
+        method: "PATCH",
+        headers: {
+          Authorization: "Bearer admin-token",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ title: "Missing" }),
+      },
+    );
+    expect(missingRes.status).toBe(404);
   });
 });
