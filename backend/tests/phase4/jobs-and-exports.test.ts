@@ -10,6 +10,7 @@ import { parseEnv } from "../../src/env.js";
 import {
   buildCsvContent,
   neutralizeCsvCell,
+  resolveCoordinatorExportScope,
   runAsyncExportJob,
 } from "../../src/jobs/async-export-job.js";
 import { runDailyTaskReminders } from "../../src/jobs/daily-task-reminders.js";
@@ -462,6 +463,7 @@ describe("Phase 4: Trigger.dev Jobs, Idempotency & Exports RBAC", () => {
     tasks?: Array<Record<string, unknown>>;
     payments?: Array<Record<string, unknown>>;
     exportJobs?: Array<Record<string, unknown>>;
+    tableErrors?: Partial<Record<string, string>>;
   }) {
     const tables: Record<string, Array<Record<string, unknown>>> = {
       staff_profiles: [...(initial.staffProfiles ?? [])],
@@ -492,11 +494,21 @@ describe("Phase 4: Trigger.dev Jobs, Idempotency & Exports RBAC", () => {
     const client = {
       from: (table: string) => {
         const rows = tables[table] ?? [];
+        const tableError = initial.tableErrors?.[table];
 
         const makeSelectChain = (
           filters: Array<(row: Record<string, unknown>) => boolean> = [],
         ) => {
-          const run = () => Promise.resolve({ data: applyFilters(rows, filters), error: null });
+          const run = () =>
+            tableError
+              ? Promise.resolve({
+                  data: null,
+                  error: { message: tableError },
+                })
+              : Promise.resolve({
+                  data: applyFilters(rows, filters),
+                  error: null,
+                });
           const chain = {
             eq: (col: string, val: unknown) =>
               makeSelectChain([...filters, (r) => r[col] === val]),
@@ -524,6 +536,12 @@ describe("Phase 4: Trigger.dev Jobs, Idempotency & Exports RBAC", () => {
                 (r) => toSortKey(r[col]) <= val,
               ]),
             order: (col: string, opts?: { ascending?: boolean }) => {
+              if (tableError) {
+                return Promise.resolve({
+                  data: null,
+                  error: { message: tableError },
+                });
+              }
               const asc = opts?.ascending ?? true;
               const sorted = [...applyFilters(rows, filters)].sort((a, b) => {
                 const av = toSortKey(a[col]);
@@ -534,10 +552,22 @@ describe("Phase 4: Trigger.dev Jobs, Idempotency & Exports RBAC", () => {
             },
             limit: () => run(),
             maybeSingle: () => {
+              if (tableError) {
+                return Promise.resolve({
+                  data: null,
+                  error: { message: tableError },
+                });
+              }
               const matched = applyFilters(rows, filters);
               return Promise.resolve({ data: matched[0] ?? null, error: null });
             },
             single: () => {
+              if (tableError) {
+                return Promise.resolve({
+                  data: null,
+                  error: { message: tableError },
+                });
+              }
               const matched = applyFilters(rows, filters);
               return Promise.resolve({
                 data: matched[0] ?? null,
@@ -546,8 +576,8 @@ describe("Phase 4: Trigger.dev Jobs, Idempotency & Exports RBAC", () => {
             },
             then: (
               onFulfilled?: (val: {
-                data: Array<Record<string, unknown>>;
-                error: null;
+                data: Array<Record<string, unknown>> | null;
+                error: { message: string } | null;
               }) => unknown,
               onRejected?: (err: unknown) => unknown,
             ) => run().then(onFulfilled, onRejected),
@@ -615,10 +645,10 @@ describe("Phase 4: Trigger.dev Jobs, Idempotency & Exports RBAC", () => {
     return { client, tables, uploads };
   }
 
-  it("blocks coordinator event_summary export with FORBIDDEN_SCOPE outside assigned scope in both requestExport and runAsyncExportJob", async () => {
+  it("blocks coordinator event_summary export with FORBIDDEN_SCOPE outside assigned scope (including unassigned booking sibling events) in both requestExport and runAsyncExportJob", async () => {
     const coordId = "22222222-2222-4222-8222-222222222222";
     const allowedEventId = "eeeeeeee-0000-4000-8000-000000000001";
-    const allowedLinkedEventId = "eeeeeeee-0000-4000-8000-000000000002";
+    const siblingBookingEventId = "eeeeeeee-0000-4000-8000-000000000002";
     const forbiddenEventId = "eeeeeeee-0000-4000-8000-000000000099";
     const bookingId = "bbbbbbbb-0000-4000-8000-000000000001";
     const clientId = "cccccccc-0000-4000-8000-000000000001";
@@ -676,11 +706,11 @@ describe("Phase 4: Trigger.dev Jobs, Idempotency & Exports RBAC", () => {
           deleted_at: null,
         },
         {
-          id: allowedLinkedEventId,
+          id: siblingBookingEventId,
           event_code: "EVT-2027-002",
           booking_id: bookingId,
           client_id: clientId,
-          title: "Booking-Linked Event",
+          title: "Unassigned Booking Sibling Event",
           event_type: "Walima",
           event_date: "2027-03-02",
           start_time: "2027-03-02T19:00:00Z",
@@ -718,6 +748,15 @@ describe("Phase 4: Trigger.dev Jobs, Idempotency & Exports RBAC", () => {
           filters: { recordId: forbiddenEventId },
           status: "queued",
         },
+        {
+          id: "exp-sibling",
+          export_code: "EXP-2026-0902",
+          requested_by: coordId,
+          module: "event_summary",
+          format: "html_pdf",
+          filters: { recordId: siblingBookingEventId },
+          status: "queued",
+        },
       ],
     });
 
@@ -744,7 +783,19 @@ describe("Phase 4: Trigger.dev Jobs, Idempotency & Exports RBAC", () => {
       code: ERROR_CODES.FORBIDDEN_SCOPE,
       status: 403,
     });
-    expect(tables.export_jobs).toHaveLength(1);
+
+    await expect(
+      service.requestExport({
+        module: "event_summary",
+        input: { format: "html_pdf", recordId: siblingBookingEventId },
+        actor: coordActor,
+        requestMeta: { ip: "127.0.0.1", userAgent: "vitest", requestId: "req-2" },
+      }),
+    ).rejects.toMatchObject({
+      code: ERROR_CODES.FORBIDDEN_SCOPE,
+      status: 403,
+    });
+    expect(tables.export_jobs).toHaveLength(2);
 
     const jobFail = await runAsyncExportJob({
       exportJobId: "exp-forbidden",
@@ -753,23 +804,21 @@ describe("Phase 4: Trigger.dev Jobs, Idempotency & Exports RBAC", () => {
     expect(jobFail.status).toBe("failed");
     expect(jobFail.errorMessage).toContain("FORBIDDEN_SCOPE");
 
+    const siblingJobFail = await runAsyncExportJob({
+      exportJobId: "exp-sibling",
+      deps: { adminSupabase: client, logger },
+    });
+    expect(siblingJobFail.status).toBe("failed");
+    expect(siblingJobFail.errorMessage).toContain("FORBIDDEN_SCOPE");
+
     const allowedDirect = await service.requestExport({
       module: "event_summary",
       input: { format: "html_pdf", recordId: allowedEventId },
       actor: coordActor,
-      requestMeta: { ip: "127.0.0.1", userAgent: "vitest", requestId: "req-2" },
+      requestMeta: { ip: "127.0.0.1", userAgent: "vitest", requestId: "req-3" },
     });
     expect(allowedDirect.status).toBe("completed");
     expect(uploads.get(allowedDirect.storagePath!)).toContain("Directly Assigned Event");
-
-    const allowedLinked = await service.requestExport({
-      module: "event_summary",
-      input: { format: "html_pdf", recordId: allowedLinkedEventId },
-      actor: coordActor,
-      requestMeta: { ip: "127.0.0.1", userAgent: "vitest", requestId: "req-3" },
-    });
-    expect(allowedLinked.status).toBe("completed");
-    expect(uploads.get(allowedLinked.storagePath!)).toContain("Booking-Linked Event");
   });
 
   it("scopes coordinator bulk exports (clients, bookings, events, enquiries) to assigned records and excludes archived bookings", async () => {
@@ -871,10 +920,10 @@ describe("Phase 4: Trigger.dev Jobs, Idempotency & Exports RBAC", () => {
       deps: { adminSupabase: client, logger },
     });
     expect(eventsRes.status).toBe("completed");
-    expect(eventsRes.rowCount).toBe(2);
+    expect(eventsRes.rowCount).toBe(1);
     const eventsCsv = uploads.get(eventsRes.storagePath!) ?? "";
     expect(eventsCsv).toContain("EVT-2026-001");
-    expect(eventsCsv).toContain("EVT-2026-002");
+    expect(eventsCsv).not.toContain("EVT-2026-002");
     expect(eventsCsv).not.toContain("EVT-2026-099");
 
     const enquiriesRes = await runAsyncExportJob({
@@ -992,5 +1041,307 @@ describe("Phase 4: Trigger.dev Jobs, Idempotency & Exports RBAC", () => {
       expect(res.status).toBe("failed");
       expect(res.errorMessage).toContain("ADMIN_AUTHORIZATION_REQUIRED");
     }
+  });
+
+  it("excludes archived or soft-deleted parent bookings (and their converted enquiries) reached via assignedEvents", async () => {
+    const coordId = "22222222-2222-4222-8222-222222222222";
+    const otherCoordId = "33333333-3333-4333-8333-333333333333";
+
+    const cEventClientId = "c1000000-0000-4000-8000-000000000001";
+    const cArchivedBookingOnlyClientId = "c1000000-0000-4000-8000-000000000002";
+    const cDeletedBookingOnlyClientId = "c1000000-0000-4000-8000-000000000003";
+
+    const bArchivedId = "b1000000-0000-4000-8000-000000000001";
+    const bSoftDeletedId = "b1000000-0000-4000-8000-000000000002";
+
+    const eArchivedParentId = "e1000000-0000-4000-8000-000000000001";
+    const eDeletedParentId = "e1000000-0000-4000-8000-000000000002";
+
+    const enqArchivedId = "d1000000-0000-4000-8000-000000000001";
+    const enqDeletedId = "d1000000-0000-4000-8000-000000000002";
+
+    const { client, uploads } = createExportMockDb({
+      staffProfiles: [
+        { id: coordId, role_tier: "coordinator", status: "active", deleted_at: null },
+      ],
+      staffAssignments: [
+        { id: "sa-arch", event_id: eArchivedParentId, staff_id: coordId, deleted_at: null },
+        { id: "sa-del", event_id: eDeletedParentId, staff_id: coordId, deleted_at: null },
+      ],
+      clients: [
+        { id: cEventClientId, client_code: "CL-EVT", full_name: "Event Client", email: "ev@test.pk", phone: "111", area: "DHA", is_vip: false, created_at: "2026-12-01T00:00:00Z", deleted_at: null },
+        { id: cArchivedBookingOnlyClientId, client_code: "CL-ARCH", full_name: "Archived Booking Client", email: "ar@test.pk", phone: "222", area: "DHA", is_vip: false, created_at: "2026-12-02T00:00:00Z", deleted_at: null },
+        { id: cDeletedBookingOnlyClientId, client_code: "CL-DEL", full_name: "Deleted Booking Client", email: "dl@test.pk", phone: "333", area: "DHA", is_vip: false, created_at: "2026-12-03T00:00:00Z", deleted_at: null },
+      ],
+      bookings: [
+        { id: bArchivedId, booking_code: "BK-ARCH", reference_id: "ELG-A1", client_id: cArchivedBookingOnlyClientId, assigned_coordinator_id: otherCoordId, title: "Archived Parent Booking", event_type: "Gala", event_date: "2027-05-01", venue: "Venue A", status: "archived", currency: "USD", agreed_amount: "5000.00", created_at: "2026-12-01T00:00:00Z", deleted_at: null },
+        { id: bSoftDeletedId, booking_code: "BK-DEL", reference_id: "ELG-D1", client_id: cDeletedBookingOnlyClientId, assigned_coordinator_id: coordId, title: "Soft Deleted Parent Booking", event_type: "Gala", event_date: "2027-05-02", venue: "Venue B", status: "confirmed", currency: "USD", agreed_amount: "7000.00", created_at: "2026-12-02T00:00:00Z", deleted_at: "2026-12-05T00:00:00Z" },
+      ],
+      events: [
+        { id: eArchivedParentId, event_code: "EVT-ARCH-PARENT", booking_id: bArchivedId, client_id: cEventClientId, title: "Event Under Archived Booking", event_type: "Gala", event_date: "2027-05-01", venue: "Venue A", guest_count: 100, status: "confirmed", deleted_at: null },
+        { id: eDeletedParentId, event_code: "EVT-DEL-PARENT", booking_id: bSoftDeletedId, client_id: cEventClientId, title: "Event Under Deleted Booking", event_type: "Gala", event_date: "2027-05-02", venue: "Venue B", guest_count: 120, status: "confirmed", deleted_at: null },
+      ],
+      enquiries: [
+        { id: enqArchivedId, enquiry_code: "ENQ-ARCH", source: "public_web", client_id: cArchivedBookingOnlyClientId, contact_name: "Archived Lead", contact_email: "arch@test.pk", contact_phone: "222", event_type: "Gala", preferred_event_date: "2027-05-01", status: "archived", assigned_coordinator_id: otherCoordId, converted_booking_id: bArchivedId, created_at: "2026-12-01T00:00:00Z", deleted_at: null },
+        { id: enqDeletedId, enquiry_code: "ENQ-DEL", source: "public_web", client_id: cDeletedBookingOnlyClientId, contact_name: "Deleted Lead", contact_email: "del@test.pk", contact_phone: "333", event_type: "Gala", preferred_event_date: "2027-05-02", status: "confirmed", assigned_coordinator_id: otherCoordId, converted_booking_id: bSoftDeletedId, created_at: "2026-12-02T00:00:00Z", deleted_at: null },
+      ],
+      exportJobs: [
+        { id: "arch-bookings", export_code: "EXP-AB", requested_by: coordId, module: "bookings", format: "csv", filters: {}, status: "queued" },
+        { id: "arch-enquiries", export_code: "EXP-AQ", requested_by: coordId, module: "enquiries", format: "csv", filters: {}, status: "queued" },
+        { id: "arch-clients", export_code: "EXP-AC", requested_by: coordId, module: "clients", format: "csv", filters: {}, status: "queued" },
+      ],
+    });
+
+    const scope = await resolveCoordinatorExportScope(client, coordId);
+    expect([...scope.eventIds].sort()).toEqual([eArchivedParentId, eDeletedParentId]);
+    expect(scope.bookingIds).toEqual([]);
+    expect(scope.enquiryIds).toEqual([]);
+    expect(scope.clientIds).toEqual([cEventClientId]);
+
+    const logger = createLogger("silent", "test");
+
+    const bookingsRes = await runAsyncExportJob({
+      exportJobId: "arch-bookings",
+      deps: { adminSupabase: client, logger },
+    });
+    expect(bookingsRes.status).toBe("completed");
+    expect(bookingsRes.rowCount).toBe(0);
+    expect(uploads.get(bookingsRes.storagePath!)).not.toContain("BK-ARCH");
+    expect(uploads.get(bookingsRes.storagePath!)).not.toContain("BK-DEL");
+
+    const enquiriesRes = await runAsyncExportJob({
+      exportJobId: "arch-enquiries",
+      deps: { adminSupabase: client, logger },
+    });
+    expect(enquiriesRes.status).toBe("completed");
+    expect(enquiriesRes.rowCount).toBe(0);
+    expect(uploads.get(enquiriesRes.storagePath!)).not.toContain("ENQ-ARCH");
+    expect(uploads.get(enquiriesRes.storagePath!)).not.toContain("ENQ-DEL");
+
+    const clientsRes = await runAsyncExportJob({
+      exportJobId: "arch-clients",
+      deps: { adminSupabase: client, logger },
+    });
+    expect(clientsRes.status).toBe("completed");
+    expect(clientsRes.rowCount).toBe(1);
+    const clientsCsv = uploads.get(clientsRes.storagePath!) ?? "";
+    expect(clientsCsv).toContain("CL-EVT");
+    expect(clientsCsv).not.toContain("CL-ARCH");
+    expect(clientsCsv).not.toContain("CL-DEL");
+  });
+
+  it("rejects soft-deleted event upfront with 403 FORBIDDEN_SCOPE in requestExport even when an active staff_assignments row exists", async () => {
+    const coordId = "22222222-2222-4222-8222-222222222222";
+    const otherCoordId = "33333333-3333-4333-8333-333333333333";
+    const softDeletedEventId = "eeeeeeee-0000-4000-8000-000000000404";
+    const hiddenBookingId = "bbbbbbbb-0000-4000-8000-000000000404";
+    const hiddenClientId = "cccccccc-0000-4000-8000-000000000404";
+
+    const { client, tables } = createExportMockDb({
+      staffProfiles: [
+        { id: coordId, role_tier: "coordinator", status: "active", deleted_at: null },
+      ],
+      staffAssignments: [
+        { id: "sa-stale", event_id: softDeletedEventId, staff_id: coordId, deleted_at: null },
+      ],
+      clients: [
+        { id: hiddenClientId, client_code: "CL-404", full_name: "Hidden Client", email: "h@test.pk", phone: "404", area: null, is_vip: false, created_at: "2026-12-01T00:00:00Z", deleted_at: null },
+      ],
+      bookings: [
+        { id: hiddenBookingId, booking_code: "BK-404", reference_id: "ELG-404", client_id: hiddenClientId, assigned_coordinator_id: otherCoordId, title: "Hidden Booking", event_type: "Gala", event_date: "2027-06-01", venue: "Hall", status: "confirmed", currency: "USD", agreed_amount: "4000.00", created_at: "2026-12-01T00:00:00Z", deleted_at: null },
+      ],
+      events: [
+        {
+          id: softDeletedEventId,
+          event_code: "EVT-404",
+          booking_id: hiddenBookingId,
+          client_id: hiddenClientId,
+          title: "Soft Deleted Event",
+          event_type: "Gala",
+          event_date: "2027-06-01",
+          start_time: "2027-06-01T18:00:00Z",
+          end_time: "2027-06-01T22:00:00Z",
+          venue: "Hall",
+          guest_count: 50,
+          status: "confirmed",
+          description: null,
+          deleted_at: "2026-12-05T00:00:00Z",
+        },
+      ],
+      exportJobs: [
+        {
+          id: "job-soft-deleted-event",
+          export_code: "EXP-404",
+          requested_by: coordId,
+          module: "event_summary",
+          format: "html_pdf",
+          filters: { recordId: softDeletedEventId },
+          status: "queued",
+        },
+      ],
+    });
+
+    const scope = await resolveCoordinatorExportScope(client, coordId);
+    expect(scope).toEqual({
+      eventIds: [],
+      bookingIds: [],
+      enquiryIds: [],
+      clientIds: [],
+    });
+
+    const logger = createLogger("silent", "test");
+    const coordActor = makeAuth({
+      userId: coordId,
+      roleTier: "coordinator",
+      permissions: [...DEFAULT_COORDINATOR_PERMISSIONS, PERMISSIONS.EXPORT_CREATE],
+    });
+    const service = createSupabaseExportsService({
+      env: TEST_ENV,
+      logger,
+      adminSupabase: client,
+    });
+
+    await expect(
+      service.requestExport({
+        module: "event_summary",
+        input: { format: "html_pdf", recordId: softDeletedEventId },
+        actor: coordActor,
+        requestMeta: { ip: "127.0.0.1", userAgent: "vitest", requestId: "req-soft-del" },
+      }),
+    ).rejects.toMatchObject({
+      code: ERROR_CODES.FORBIDDEN_SCOPE,
+      status: 403,
+    });
+    expect(tables.export_jobs).toHaveLength(1);
+
+    const jobFail = await runAsyncExportJob({
+      exportJobId: "job-soft-deleted-event",
+      deps: { adminSupabase: client, logger },
+    });
+    expect(jobFail.status).toBe("failed");
+    expect(jobFail.errorMessage).toContain("FORBIDDEN_SCOPE");
+  });
+
+  it("propagates database errors in resolveCoordinatorExportScope and executeScopedQuery (500 in requestExport and failed job status)", async () => {
+    const coordId = "22222222-2222-4222-8222-222222222222";
+    const allowedEventId = "eeeeeeee-0000-4000-8000-000000000001";
+    const clientId = "cccccccc-0000-4000-8000-000000000001";
+    const logger = createLogger("silent", "test");
+    const coordActor = makeAuth({
+      userId: coordId,
+      roleTier: "coordinator",
+      permissions: [...DEFAULT_COORDINATOR_PERMISSIONS, PERMISSIONS.EXPORT_CREATE],
+    });
+
+    // 1) Error during bookings query in resolveCoordinatorExportScope
+    const bookingsErrDb = createExportMockDb({
+      staffProfiles: [
+        { id: coordId, role_tier: "coordinator", status: "active", deleted_at: null },
+      ],
+      staffAssignments: [
+        { id: "sa-1", event_id: allowedEventId, staff_id: coordId, deleted_at: null },
+      ],
+      exportJobs: [
+        { id: "job-db-err-bookings", export_code: "EXP-ERR1", requested_by: coordId, module: "clients", format: "csv", filters: {}, status: "queued" },
+      ],
+      tableErrors: { bookings: "bookings read timeout" },
+    });
+
+    const bookingsErrService = createSupabaseExportsService({
+      env: TEST_ENV,
+      logger,
+      adminSupabase: bookingsErrDb.client,
+    });
+
+    await expect(
+      bookingsErrService.requestExport({
+        module: "event_summary",
+        input: { format: "html_pdf", recordId: allowedEventId },
+        actor: coordActor,
+        requestMeta: { ip: "127.0.0.1", userAgent: "vitest", requestId: "req-err-1" },
+      }),
+    ).rejects.toMatchObject({
+      code: ERROR_CODES.INTERNAL_ERROR,
+      status: 500,
+    });
+    expect(bookingsErrDb.tables.export_jobs).toHaveLength(1);
+
+    const bookingsJobRes = await runAsyncExportJob({
+      exportJobId: "job-db-err-bookings",
+      deps: { adminSupabase: bookingsErrDb.client, logger },
+    });
+    expect(bookingsJobRes).toMatchObject({
+      exportJobId: "job-db-err-bookings",
+      status: "failed",
+      storagePath: null,
+      downloadUrl: null,
+      rowCount: 0,
+    });
+    expect(bookingsJobRes.errorMessage).toContain("bookings read timeout");
+    expect(bookingsErrDb.tables.export_jobs[0]?.status).toBe("failed");
+
+    // 2) Error during events query in resolveCoordinatorExportScope
+    const eventsErrDb = createExportMockDb({
+      staffProfiles: [
+        { id: coordId, role_tier: "coordinator", status: "active", deleted_at: null },
+      ],
+      staffAssignments: [
+        { id: "sa-1", event_id: allowedEventId, staff_id: coordId, deleted_at: null },
+      ],
+      exportJobs: [
+        { id: "job-db-err-events", export_code: "EXP-ERR2", requested_by: coordId, module: "events", format: "csv", filters: {}, status: "queued" },
+      ],
+      tableErrors: { events: "events table unavailable" },
+    });
+
+    const eventsErrService = createSupabaseExportsService({
+      env: TEST_ENV,
+      logger,
+      adminSupabase: eventsErrDb.client,
+    });
+
+    await expect(
+      eventsErrService.requestExport({
+        module: "event_summary",
+        input: { format: "html_pdf", recordId: allowedEventId },
+        actor: coordActor,
+        requestMeta: { ip: "127.0.0.1", userAgent: "vitest", requestId: "req-err-2" },
+      }),
+    ).rejects.toMatchObject({
+      code: ERROR_CODES.INTERNAL_ERROR,
+      status: 500,
+    });
+
+    const eventsJobRes = await runAsyncExportJob({
+      exportJobId: "job-db-err-events",
+      deps: { adminSupabase: eventsErrDb.client, logger },
+    });
+    expect(eventsJobRes.status).toBe("failed");
+    expect(eventsJobRes.errorMessage).toContain("events table unavailable");
+
+    // 3) Error during clients query in executeScopedQuery
+    const clientsErrDb = createExportMockDb({
+      staffProfiles: [
+        { id: coordId, role_tier: "coordinator", status: "active", deleted_at: null },
+      ],
+      staffAssignments: [
+        { id: "sa-1", event_id: allowedEventId, staff_id: coordId, deleted_at: null },
+      ],
+      events: [
+        { id: allowedEventId, event_code: "EVT-1", booking_id: null, client_id: clientId, title: "Event", event_type: "Gala", event_date: "2027-05-01", venue: "Hall", guest_count: 100, status: "confirmed", deleted_at: null },
+      ],
+      exportJobs: [
+        { id: "job-db-err-clients", export_code: "EXP-ERR3", requested_by: coordId, module: "clients", format: "csv", filters: {}, status: "queued" },
+      ],
+      tableErrors: { clients: "clients query failed" },
+    });
+
+    const clientsJobRes = await runAsyncExportJob({
+      exportJobId: "job-db-err-clients",
+      deps: { adminSupabase: clientsErrDb.client, logger },
+    });
+    expect(clientsJobRes.status).toBe("failed");
+    expect(clientsJobRes.rowCount).toBe(0);
+    expect(clientsJobRes.errorMessage).toContain("clients query failed");
   });
 });

@@ -17,6 +17,7 @@ import {
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { tasks as triggerTasks } from "@trigger.dev/sdk/v3";
 import {
+  type CoordinatorExportScope,
   resolveCoordinatorExportScope,
   runAsyncExportJob,
 } from "../jobs/async-export-job.js";
@@ -121,7 +122,20 @@ export function createSupabaseExportsService(
         !isRoleAdmin(actor.roleTier) &&
         input.recordId
       ) {
-        const scope = await resolveCoordinatorExportScope(admin, actor.userId);
+        let scope: CoordinatorExportScope;
+        try {
+          scope = await resolveCoordinatorExportScope(admin, actor.userId);
+        } catch (err) {
+          if (err instanceof AppError) {
+            throw err;
+          }
+          throw new AppError({
+            code: ERROR_CODES.INTERNAL_ERROR,
+            status: 500,
+            message: "Failed to verify coordinator export access scope.",
+            cause: err,
+          });
+        }
         if (!scope.eventIds.includes(input.recordId)) {
           throw new AppError({
             code: ERROR_CODES.FORBIDDEN_SCOPE,

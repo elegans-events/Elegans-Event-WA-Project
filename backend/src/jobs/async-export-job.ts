@@ -19,15 +19,23 @@ export interface CoordinatorExportScope {
   clientIds: string[];
 }
 
+function assertQuerySucceeded<T>(
+  result: { data: T; error: { message: string } | null },
+  context: string,
+): T {
+  if (result.error) {
+    throw new Error(`${context}: ${result.error.message}`, {
+      cause: result.error,
+    });
+  }
+  return result.data;
+}
+
 export async function resolveCoordinatorExportScope(
   adminSupabase: TypedSupabaseClient,
   coordinatorId: string,
 ): Promise<CoordinatorExportScope> {
-  const [
-    { data: assignRows },
-    { data: directBookings },
-    { data: directEnquiries },
-  ] = await Promise.all([
+  const [assignRes, directBookingsRes, directEnquiriesRes] = await Promise.all([
     adminSupabase
       .from("staff_assignments")
       .select("event_id")
@@ -35,72 +43,107 @@ export async function resolveCoordinatorExportScope(
       .is("deleted_at", null),
     adminSupabase
       .from("bookings")
-      .select("id, client_id, status")
+      .select("id, client_id")
       .eq("assigned_coordinator_id", coordinatorId)
-      .is("deleted_at", null),
+      .is("deleted_at", null)
+      .neq("status", "archived"),
     adminSupabase
       .from("enquiries")
-      .select("id, client_id, converted_booking_id")
+      .select("id, client_id")
       .eq("assigned_coordinator_id", coordinatorId)
       .is("deleted_at", null),
   ]);
 
-  const activeDirectBookings = (directBookings ?? []).filter(
-    (b) => b.status !== "archived",
-  );
-  const eventIdSet = new Set((assignRows ?? []).map((r) => r.event_id));
-  const directBookingIds = activeDirectBookings.map((b) => b.id);
+  const assignRows =
+    assertQuerySucceeded(
+      assignRes,
+      "Failed to query coordinator staff assignments",
+    ) ?? [];
+  const directBookings =
+    assertQuerySucceeded(
+      directBookingsRes,
+      "Failed to query coordinator direct bookings",
+    ) ?? [];
+  const directEnquiries =
+    assertQuerySucceeded(
+      directEnquiriesRes,
+      "Failed to query coordinator direct enquiries",
+    ) ?? [];
 
-  const { data: assignedEvents } =
-    eventIdSet.size > 0
-      ? await adminSupabase
-          .from("events")
-          .select("id, booking_id, client_id")
-          .in("id", [...eventIdSet])
-          .is("deleted_at", null)
-      : { data: [] };
+  const assignedEventCandidateIds = [
+    ...new Set(assignRows.map((r) => r.event_id)),
+  ];
 
-  const bookingIdSet = new Set<string>(directBookingIds);
-  for (const ev of assignedEvents ?? []) {
-    if (ev.booking_id) {
-      bookingIdSet.add(ev.booking_id);
+  const assignedEvents =
+    assignedEventCandidateIds.length > 0
+      ? (assertQuerySucceeded(
+          await adminSupabase
+            .from("events")
+            .select("id, booking_id, client_id")
+            .in("id", assignedEventCandidateIds)
+            .is("deleted_at", null),
+          "Failed to query coordinator assigned events",
+        ) ?? [])
+      : [];
+
+  const eventIdSet = new Set<string>();
+  const bookingIdSet = new Set<string>();
+  const clientIdSet = new Set<string>();
+  const enquiryIdSet = new Set<string>();
+
+  for (const b of directBookings) {
+    bookingIdSet.add(b.id);
+    if (b.client_id) {
+      clientIdSet.add(b.client_id);
+    }
+  }
+
+  const eventBookingIdSet = new Set<string>();
+  for (const ev of assignedEvents) {
+    eventIdSet.add(ev.id);
+    if (ev.client_id) {
+      clientIdSet.add(ev.client_id);
+    }
+    if (ev.booking_id !== null && !bookingIdSet.has(ev.booking_id)) {
+      eventBookingIdSet.add(ev.booking_id);
+    }
+  }
+
+  const eventBookingIds = [...eventBookingIdSet];
+  const eventBookings =
+    eventBookingIds.length > 0
+      ? (assertQuerySucceeded(
+          await adminSupabase
+            .from("bookings")
+            .select("id, client_id")
+            .in("id", eventBookingIds)
+            .is("deleted_at", null)
+            .neq("status", "archived"),
+          "Failed to query coordinator event-linked bookings",
+        ) ?? [])
+      : [];
+
+  for (const b of eventBookings) {
+    bookingIdSet.add(b.id);
+    if (b.client_id) {
+      clientIdSet.add(b.client_id);
     }
   }
 
   const bookingIds = [...bookingIdSet];
-  const [{ data: linkedEvents }, { data: convertedEnquiries }] =
+  const convertedEnquiries =
     bookingIds.length > 0
-      ? await Promise.all([
-          adminSupabase
-            .from("events")
-            .select("id, client_id")
-            .in("booking_id", bookingIds)
-            .is("deleted_at", null),
-          adminSupabase
+      ? (assertQuerySucceeded(
+          await adminSupabase
             .from("enquiries")
             .select("id, client_id")
             .in("converted_booking_id", bookingIds)
             .is("deleted_at", null),
-        ])
-      : [{ data: [] }, { data: [] }];
+          "Failed to query coordinator converted enquiries",
+        ) ?? [])
+      : [];
 
-  for (const ev of linkedEvents ?? []) {
-    eventIdSet.add(ev.id);
-  }
-
-  const enquiryIdSet = new Set<string>();
-  const clientIdSet = new Set<string>();
-
-  for (const b of activeDirectBookings) {
-    clientIdSet.add(b.client_id);
-  }
-  for (const ev of [...(assignedEvents ?? []), ...(linkedEvents ?? [])]) {
-    clientIdSet.add(ev.client_id);
-  }
-  for (const enq of [
-    ...(directEnquiries ?? []),
-    ...(convertedEnquiries ?? []),
-  ]) {
+  for (const enq of [...directEnquiries, ...convertedEnquiries]) {
     enquiryIdSet.add(enq.id);
     if (enq.client_id) {
       clientIdSet.add(enq.client_id);
@@ -116,14 +159,17 @@ export async function resolveCoordinatorExportScope(
 }
 
 async function executeScopedQuery<T>(
+  label: string,
   scopedIds: string[] | null,
-  run: (ids: string[] | null) => PromiseLike<{ data: T[] | null }>,
+  run: (
+    ids: string[] | null,
+  ) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
 ): Promise<T[]> {
   if (scopedIds !== null && scopedIds.length === 0) {
     return [];
   }
-  const { data } = await run(scopedIds);
-  return data ?? [];
+  const result = await run(scopedIds);
+  return assertQuerySucceeded(result, `Failed to query ${label} export rows`) ?? [];
 }
 
 export function neutralizeCsvCell(raw: unknown): string {
@@ -260,11 +306,14 @@ export async function runAsyncExportJob(params: {
     .eq("id", job.id);
 
   try {
-    const { data: requester } = await adminSupabase
-      .from("staff_profiles")
-      .select("id, role_tier, status, deleted_at")
-      .eq("id", job.requested_by)
-      .maybeSingle();
+    const requester = assertQuerySucceeded(
+      await adminSupabase
+        .from("staff_profiles")
+        .select("id, role_tier, status, deleted_at")
+        .eq("id", job.requested_by)
+        .maybeSingle(),
+      "Failed to verify export requester profile",
+    );
 
     if (
       !requester ||
@@ -304,6 +353,7 @@ export async function runAsyncExportJob(params: {
 
     if (module === "clients") {
       const dataRows = await executeScopedQuery(
+        "clients",
         scope ? scope.clientIds : null,
         (ids) => {
           let query = adminSupabase
@@ -331,6 +381,7 @@ export async function runAsyncExportJob(params: {
       );
     } else if (module === "enquiries") {
       const dataRows = await executeScopedQuery(
+        "enquiries",
         scope ? scope.enquiryIds : null,
         (ids) => {
           let query = adminSupabase
@@ -360,6 +411,7 @@ export async function runAsyncExportJob(params: {
       );
     } else if (module === "bookings") {
       const dataRows = await executeScopedQuery(
+        "bookings",
         scope ? scope.bookingIds : null,
         (ids) => {
           let query = adminSupabase
@@ -395,8 +447,11 @@ export async function runAsyncExportJob(params: {
         .order("payment_date", { ascending: false });
       if (dateFrom) query = query.gte("payment_date", dateFrom);
       if (dateTo) query = query.lte("payment_date", dateTo);
-      const { data: rows } = await query;
-      const dataRows = rows ?? [];
+      const dataRows =
+        assertQuerySucceeded(
+          await query,
+          "Failed to query payments export rows",
+        ) ?? [];
       rowCount = dataRows.length;
       fileBody = buildCsvContent(
         ["Payment Code", "Receipt Code", "Type", "Currency", "Amount", "Payment Date", "Method", "Reference", "Notes"],
@@ -414,6 +469,7 @@ export async function runAsyncExportJob(params: {
       );
     } else if (module === "events") {
       const dataRows = await executeScopedQuery(
+        "events",
         scope ? scope.eventIds : null,
         (ids) => {
           let query = adminSupabase
@@ -448,8 +504,11 @@ export async function runAsyncExportJob(params: {
       if (!isAdmin) {
         query = query.eq("assigned_to", requester.id);
       }
-      const { data: rows } = await query;
-      const dataRows = rows ?? [];
+      const dataRows =
+        assertQuerySucceeded(
+          await query,
+          "Failed to query tasks export rows",
+        ) ?? [];
       rowCount = dataRows.length;
       fileBody = buildCsvContent(
         ["Task Code", "Title", "Due At", "Priority", "Status", "Completed At"],
@@ -463,12 +522,15 @@ export async function runAsyncExportJob(params: {
         ]),
       );
     } else if (module === "staff_audit") {
-      const { data: rows } = await adminSupabase
-        .from("audit_logs")
-        .select("action, target_type, target_id, ip_address, request_id, created_at")
-        .order("created_at", { ascending: false })
-        .limit(1000);
-      const dataRows = rows ?? [];
+      const dataRows =
+        assertQuerySucceeded(
+          await adminSupabase
+            .from("audit_logs")
+            .select("action, target_type, target_id, ip_address, request_id, created_at")
+            .order("created_at", { ascending: false })
+            .limit(1000),
+          "Failed to query audit_logs export rows",
+        ) ?? [];
       rowCount = dataRows.length;
       fileBody = buildCsvContent(
         ["Action", "Target Type", "Target ID", "IP Address", "Request ID", "Created At"],
@@ -485,11 +547,14 @@ export async function runAsyncExportJob(params: {
       if (!recordId) {
         throw new Error("Receipt export requires filters.recordId.");
       }
-      const { data: payment } = await adminSupabase
-        .from("payments")
-        .select("*")
-        .eq("id", recordId)
-        .maybeSingle();
+      const payment = assertQuerySucceeded(
+        await adminSupabase
+          .from("payments")
+          .select("*")
+          .eq("id", recordId)
+          .maybeSingle(),
+        "Failed to query receipt payment record",
+      );
       if (!payment) {
         throw new Error("Payment record for receipt was not found.");
       }
@@ -518,20 +583,27 @@ export async function runAsyncExportJob(params: {
           "FORBIDDEN_SCOPE: Event is outside caller authorization scope.",
         );
       }
-      const { data: ev } = await adminSupabase
-        .from("events")
-        .select("*")
-        .eq("id", recordId)
-        .is("deleted_at", null)
-        .maybeSingle();
+      const ev = assertQuerySucceeded(
+        await adminSupabase
+          .from("events")
+          .select("*")
+          .eq("id", recordId)
+          .is("deleted_at", null)
+          .maybeSingle(),
+        "Failed to query event summary record",
+      );
       if (!ev) {
         throw new Error("Event record was not found.");
       }
-      const { data: tasks } = await adminSupabase
-        .from("tasks")
-        .select("task_code, title, status")
-        .eq("event_id", ev.id)
-        .is("deleted_at", null);
+      const tasks =
+        assertQuerySucceeded(
+          await adminSupabase
+            .from("tasks")
+            .select("task_code, title, status")
+            .eq("event_id", ev.id)
+            .is("deleted_at", null),
+          "Failed to query event summary tasks",
+        ) ?? [];
       rowCount = 1;
       contentType = "text/html";
       ext = "html";
