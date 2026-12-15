@@ -1,0 +1,59 @@
+import type { Metadata } from "next";
+import PageHero from "@/components/PageHero";
+import SplitIntro from "@/components/SplitIntro";
+import FeatureList from "@/components/FeatureList";
+import Gallery from "@/components/Gallery";
+import CtaPanel from "@/components/CtaPanel";
+import { Accent } from "@/components/Ui";
+
+export const metadata: Metadata = { title: "Corporate Events" };
+
+export default function CorporatePage() {
+  return (
+    <>
+      <PageHero
+        eyebrow="Corporate services"
+        title="Corporate Events"
+        text="Thoughtfully planned and professionally managed events for your business, from the first idea to the final detail."
+        primary={{ label: "Contact us", href: "/contact" }}
+        secondary={{ label: "Scroll to explore", href: "#about" }}
+        images={[{ name: "corp-hero", alt: "Audience at a corporate conference" }]}
+      />
+
+      <div id="about">
+        <SplitIntro
+          eyebrow="Why choose us"
+          title={<>Corporate event management, <Accent>done with grace</Accent></>}
+          body="Elegans Events brings the same care and attention to detail to corporate occasions as to private celebrations, with the rigour and discretion your business expects."
+          main={{ name: "corp-intro", alt: "Conference hall with stage lighting" }}
+          card={{ name: "corp-small", alt: "Styled corporate dinner table" }}
+        >
+          <FeatureList
+            items={[
+              { title: "Full-spectrum planning", text: "From keynote logistics to private networking dinners." },
+              { title: "Event production", text: "Staging, AV, and branding handled by one team." },
+              { title: "Flawless day-of delivery", text: "Timelines, vendors, and guests managed on the day." },
+            ]}
+          />
+        </SplitIntro>
+      </div>
+
+      <Gallery
+        title="Corporate Event Gallery"
+        filters={[
+          { label: "All", cat: null },
+          { label: "Corporate Events", cat: "Corporate" },
+          { label: "Event Setup", cat: "Weddings" },
+          { label: "Venues", cat: "Occasions" },
+        ]}
+        note="Photography shown is placeholder imagery. Client photography appears here."
+      />
+
+      <CtaPanel
+        eyebrow="Enquiry"
+        title="Plan Your Corporate Event"
+        text="Tell us about your next conference, launch, or gala and we will take it from there."
+      />
+    </>
+  );
+}

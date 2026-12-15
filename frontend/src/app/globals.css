@@ -1,26 +1,24 @@
-@import "tailwindcss";
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+@layer base {
+  html { scroll-behavior: smooth; }
+  body { @apply bg-ink text-white antialiased font-sans; }
+  :focus-visible { @apply outline outline-2 outline-offset-2 outline-rose; }
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+@layer components {
+  .eyebrow { @apply text-[11px] font-medium uppercase tracking-[0.2em] text-rose; }
+  .btn { @apply inline-flex items-center gap-2 rounded-full px-6 py-3 text-xs font-medium uppercase tracking-wider transition; }
+  .btn-rose { @apply bg-rose text-ink hover:bg-rose-soft; }
+  .btn-ghost { @apply bg-white/10 text-white hover:bg-white/20; }
+  .card-dark { @apply rounded-2xl border border-plum-line/60 bg-plum; }
+  .arch { @apply overflow-hidden rounded-t-full rounded-b-2xl; }
+  .section-pad { @apply px-5 py-16 sm:px-8 md:py-24; }
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
-
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes marquee { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+  .marquee-track { animation: marquee 30s linear infinite; }
 }
