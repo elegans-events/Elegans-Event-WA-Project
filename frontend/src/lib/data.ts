@@ -1,9 +1,16 @@
 export const SITE = {
-  name: "Elegans Events",
-  phone: "+44 (0)20 7946 0821",
-  phoneHref: "tel:+442079460821",
-  email: "info@elegansevents.com",
-  location: "London, United Kingdom",
+  name: "Élégans Events",
+  // Shown in the footer and the "Let's plan" panels
+  phone: "+1 (555) 724-8190",
+  phoneHref: "tel:+15557248190",
+  email: "concierge@elegansevents.com",
+  location: "London & New York",
+  footerLocation: "Mayfair, London | Manhattan, NY",
+  // Shown on the Contact Us page
+  contactPhone: "+44 (0) 20 7946 0821",
+  contactPhoneHref: "tel:+442079460821",
+  contactEmail: "info@elegansevents.com",
+  contactAddress: "London, United Kingdom",
   description:
     "Bespoke corporate events, weddings, and special occasions, planned with a client-first approach and a passion for perfection.",
 };
@@ -21,33 +28,41 @@ export const NAV = [
 export const MARQUEE = ["Weddings", "Corporate Events", "Birthdays", "Engagements", "Galas", "Celebrations"];
 
 export const SERVICES = [
-  { title: "Weddings", img: "svc-weddings", href: "/weddings", text: "Full planning, bespoke décor, and ceremony-to-reception coordination for celebrations that feel effortless." },
-  { title: "Corporate Events", img: "svc-corporate", href: "/corporate-events", text: "Conferences, launches, and brand activations delivered with precision and polish." },
-  { title: "Special Occasions", img: "svc-special", href: "/special-occasions", text: "Birthdays, anniversaries, and private milestones marked with care and style." },
-  { title: "Décor & Styling", img: "svc-decor", href: "/services", text: "Florals, lighting, and tablescapes designed to turn any room into a scene." },
-  { title: "Venues & Vendors", img: "svc-venue", href: "/services", text: "Trusted venues and a vetted network of caterers, florists, and entertainers." },
-  { title: "Event Coordination", img: "svc-coord", href: "/services", text: "On-the-day management so you can enjoy every moment of your event." },
+  { title: "Weddings", img: "svc-weddings", href: "/weddings", text: "Full planning, bespoke décor, and serene coordination for ceremonies and grand receptions." },
+  { title: "Corporate Events", img: "svc-corporate", href: "/corporate-events", text: "Galas, executive summits, and brand activations run with razor-sharp polish and discretion." },
+  { title: "Special Occasions", img: "svc-special", href: "/special-occasions", text: "Milestone birthdays, intimate engagements, and anniversaries styled to make lasting impressions." },
+  { title: "Décor & Styling", img: "svc-decor", href: "/services", text: "Architectural florals, ambient lighting design, and stage styling tailored to your distinct aesthetic." },
+  { title: "Venue & Vendors", img: "svc-venue", href: "/services", text: "Curated world-class estates, Michelin caterers, and vendors, contracted and overseen seamlessly." },
+  { title: "Event Coordination", img: "svc-coord", href: "/services", text: "Masterful on-the-day coordination allowing you to remain completely present with your honored guests." },
 ];
 
-export type GalleryItem = { img: string; title: string; label: string; cat: string };
+export type GalleryItem = { img: string; title: string; place: string; label: string; cat: string; baked?: boolean };
 
 export const GALLERY: GalleryItem[] = [
-  { img: "gal-ceremony", title: "A Midsummer Garden Ceremony", label: "Wedding", cat: "Weddings" },
-  { img: "gal-leaders", title: "Executive Leaders Summit", label: "Corporate", cat: "Corporate" },
-  { img: "gal-chateau", title: "Château Twilight Gala", label: "Occasions", cat: "Occasions" },
-  { img: "gal-nuptials", title: "Garden Nuptials", label: "Wedding", cat: "Weddings" },
-  { img: "gal-rooftop", title: "Rooftop Brand Launch", label: "Corporate", cat: "Corporate" },
+  { img: "gal-ceremony", title: "A Midsummer Garden Ceremony", place: "Villa Balbiano, Lake Como", label: "Weddings", cat: "Weddings" },
+  { img: "gal-leaders", title: "Executive Leaders Summit", place: "Mayfair, London", label: "Corporate", cat: "Corporate", baked: true },
+  { img: "gal-chateau", title: "Château Twilight Gala", place: "Provence, France", label: "Occasions", cat: "Occasions", baked: true },
+  { img: "gal-nuptials", title: "Glasshouse Nuptials", place: "The Cotswolds", label: "Weddings", cat: "Weddings", baked: true },
+  { img: "gal-rooftop", title: "Haute Joaillerie Launch", place: "Manhattan, NY", label: "Corporate", cat: "Corporate", baked: true },
 ];
 
-export const GALA = { img: "gala-wide", title: "An Enchanted Parisian Grand Gala", label: "Occasions" };
+export const GALA = { img: "gala-wide", title: "An Enchanted Parisian Grand Gala", place: "Hôtel de Crillon, Paris", label: "Occasions" };
 
-export const HOME_GALLERY = ["hg-1", "hg-2", "hg-3", "hg-4", "hg-5"];
+export const GALLERY_NOTE = "Only the client's actual event photographs appear in this gallery.";
+
+export const HOME_GALLERY = [
+  { img: "hg-1", label: "Weddings" },
+  { img: "hg-2", label: "Corporate" },
+  { img: "hg-3", label: "Florals" },
+  { img: "hg-4", label: "Corporate" },
+  { img: "hg-5", label: "Celebration" },
+];
 
 export const PROCESS = [
-  { title: "Discover", text: "We listen first: your vision, guest list, budget, and the feeling you want in the room." },
-  { title: "Design", text: "Concepts, mood boards, layouts, and styling shaped into a plan you can see before it happens." },
-  { title: "Deliver", text: "Our team coordinates vendors, timelines, and every detail through to the final moment." },
-  { title: "Celebrate", text: "You arrive as a guest while we handle the rest, from first toast to last goodbye." },
+  { title: "Discover", text: "We listen first: your artistic vision, guest dynamics, and sensory priorities." },
+  { title: "Design", text: "Concept, bespoke palette, spatial styling, and architectural moodboarding tailored to your story." },
+  { title: "Deliver", text: "Calm, millisecond day-of coordination ensuring you remain entirely present and stress-free." },
+  { title: "Celebrate", text: "A seamless flow of enchantment, unforgettable cuisine, and cherished lasting memories." },
 ];
 
 export const STATS = [

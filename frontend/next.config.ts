@@ -4,6 +4,17 @@ const nextConfig: NextConfig = {
   /* config options here */
   cacheComponents: true,
   partialPrefetching: true,
+  images: {
+    localPatterns: [
+      {
+        pathname: "/images/**",
+      },
+      {
+        pathname: "/images/**",
+        search: "?v=20261216-hires",
+      },
+    ],
+  },
   turbopack: {
     rules: {
       "*.css": {

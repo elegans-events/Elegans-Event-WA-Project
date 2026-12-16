@@ -1,25 +1,24 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import SplitIntro from "@/components/SplitIntro";
 import FeatureList from "@/components/FeatureList";
 import Gallery from "@/components/Gallery";
 import CtaPanel from "@/components/CtaPanel";
-import { Btn } from "@/components/Ui";
+import { Accent, Btn } from "@/components/Ui";
 
 export const metadata: Metadata = { title: "Weddings" };
 
 export default function WeddingsPage() {
   return (
     <>
-      <section className="bg-gradient-to-br from-plum to-ink px-5 pb-14 pt-36 sm:px-8">
-        <div className="mx-auto grid max-w-page items-end gap-8 md:grid-cols-[1.2fr_1fr]">
+      <section className="bg-gradient-to-br from-[#241519] to-ink px-5 pb-14 pt-36 sm:px-8">
+        <div className="mx-auto grid max-w-page items-end gap-8 md:grid-cols-[1.3fr_1fr]">
           <div>
-            <p className="eyebrow">Elegans Events / Wedding planning</p>
-            <h1 className="mt-4 text-6xl font-normal leading-none sm:text-7xl">Weddings</h1>
+            <p className="eyebrow !text-[10px]">Élégans Events · Wedding Services</p>
+            <h1 className="mt-4 text-6xl font-light leading-none sm:text-8xl">Weddings</h1>
           </div>
-          <div className="border-white/15 md:border-l md:pl-8">
-            <p className="max-w-sm text-sm leading-relaxed text-white/60">
-              Bespoke planning, décor, and ceremony-to-reception coordination, shaped around your story and delivered with calm precision.
+          <div className="md:border-l md:border-rose/50 md:pl-8">
+            <p className="max-w-sm text-sm leading-relaxed text-white/65">
+              Bespoke corporate events, weddings, and special occasions, planned with a client-first approach and a passion for perfection.
             </p>
             <div className="mt-6"><Btn href="/contact">Contact us</Btn></div>
           </div>
@@ -28,32 +27,37 @@ export default function WeddingsPage() {
 
       <SplitIntro
         eyebrow="Wedding services"
-        title={<>Your wedding <span className="text-rose">beautifully told</span></>}
-        body="Full planning, bespoke décor, and seamless coordination for ceremonies and receptions that feel personal and look extraordinary."
-        main={{ name: "wed-arch", alt: "Couple under a floral arch" }}
-        card={{ name: "wed-small", alt: "Couple embracing" }}
+        title={<>Your wedding <Accent>beautifully told</Accent></>}
+        body={
+          <>
+            <p className="font-medium text-ink">Full planning, bespoke decor, and serene coordination for ceremonies and grand receptions.</p>
+            <p>Bespoke planning crafted to reflect your unique story. Élégans Events handles every nuance from bespoke floral concepts to day-of timeline mastery, delivering effortless sophistication.</p>
+          </>
+        }
+        main={{ name: "wed-arch", alt: "Couple at a floral wedding arch" }}
+        card={{ name: "wed-small", alt: "Couple embracing at sunset" }}
       >
         <FeatureList
+          marker="number"
           items={[
-            { title: "Venue & floral styling", text: "Settings dressed in florals and light that suit your venue." },
-            { title: "Bespoke décor design", text: "Tablescapes and details developed around your palette." },
-            { title: "Day-of coordination", text: "A team on site so you never have to manage a thing." },
+            { title: "Venue & floral styling" },
+            { title: "Flavors and bespoke design" },
+            { title: "Full day-of coordination" },
           ]}
         />
       </SplitIntro>
 
       <Gallery
-        title="Moments we have styled"
-        filters={[{ label: "All", cat: null }, { label: "Weddings", cat: "Weddings" }]}
-        note="Photography shown is placeholder imagery. Client photography appears here."
+        eyebrow="Wedding gallery"
+        title={<>Moments we have <Accent>styled</Accent></>}
+        description="Decoration, venues and events from real weddings. Only the client's actual photographs appear here."
       />
 
       <CtaPanel
         eyebrow="Wedding enquiry"
-        title="Plan Your Wedding With Us"
-        text="Share your wedding vision and we will arrange a consultation to talk through the details."
+        title={<>Plan Your Wedding <Accent>With Us</Accent></>}
+        text="Share your wedding plans with us and our team will get in touch."
       />
-      <p className="sr-only"><Link href="/services">Back to services</Link></p>
     </>
   );
 }

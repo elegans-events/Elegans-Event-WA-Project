@@ -12,19 +12,19 @@ export default function CorporatePage() {
   return (
     <>
       <PageHero
-        eyebrow="Corporate services"
+        tag="Corporate services"
         title="Corporate Events"
         text="Thoughtfully planned and professionally managed events for your business, from the first idea to the final detail."
         primary={{ label: "Contact us", href: "/contact" }}
         secondary={{ label: "Scroll to explore", href: "#about" }}
-        images={[{ name: "corp-hero", alt: "Audience at a corporate conference" }]}
+        images={[{ name: "corp-hero", alt: "Audience at a corporate conference", className: "h-80 w-64 sm:h-[26rem] sm:w-72" }]}
       />
 
       <div id="about">
         <SplitIntro
           eyebrow="Why choose us"
           title={<>Corporate event management, <Accent>done with grace</Accent></>}
-          body="Elegans Events brings the same care and attention to detail to corporate occasions as to private celebrations, with the rigour and discretion your business expects."
+          body={<p>Élégans Events brings the same care and attention to detail to corporate occasions as to private celebrations, with the rigour and discretion your business expects.</p>}
           main={{ name: "corp-intro", alt: "Conference hall with stage lighting" }}
           card={{ name: "corp-small", alt: "Styled corporate dinner table" }}
         >
@@ -39,20 +39,20 @@ export default function CorporatePage() {
       </div>
 
       <Gallery
-        title="Corporate Event Gallery"
+        eyebrow="Gallery"
+        title={<>Corporate Event <Accent>Gallery</Accent></>}
         filters={[
           { label: "All", cat: null },
           { label: "Corporate Events", cat: "Corporate" },
           { label: "Event Setup", cat: "Weddings" },
           { label: "Venues", cat: "Occasions" },
         ]}
-        note="Photography shown is placeholder imagery. Client photography appears here."
       />
 
       <CtaPanel
         eyebrow="Enquiry"
-        title="Plan Your Corporate Event"
-        text="Tell us about your next conference, launch, or gala and we will take it from there."
+        title={<>Plan Your <Accent>Corporate Event</Accent></>}
+        text="Tell us about your next conference, launch, or gala and we'll take it from there."
       />
     </>
   );

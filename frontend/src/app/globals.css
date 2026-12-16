@@ -1,6 +1,18 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import "tailwindcss";
+
+@theme {
+  --color-ink: #17121f;
+  --color-plum: #2a1d32;
+  --color-plum-light: #3b2946;
+  --color-plum-line: #4e3b55;
+  --color-rose: #d8a6a6;
+  --color-rose-soft: #edc9c5;
+  --color-rose-deep: #b97878;
+  --color-cream: #f4efe8;
+  --font-sans: var(--font-outfit), sans-serif;
+  --font-script: var(--font-great-vibes), cursive;
+  --max-width-page: 75rem;
+}
 
 @layer base {
   html { scroll-behavior: smooth; }

@@ -24,7 +24,7 @@ export default function Navbar() {
                 href={item.href}
                 aria-current={active ? "page" : undefined}
                 className={`rounded-full px-3.5 py-1.5 text-[11px] transition ${
-                  active ? "bg-white/15 text-rose" : "text-white/70 hover:text-white"
+                  active ? "bg-[#4a3238] text-white" : "text-white/75 hover:text-white"
                 }`}
               >
                 {item.label}
@@ -33,7 +33,7 @@ export default function Navbar() {
           })}
         </nav>
 
-        <Link href="/contact" className="hidden rounded-full bg-white/10 px-4 py-2 text-[11px] font-medium text-white hover:bg-white/20 lg:inline-block">
+        <Link href="/contact" className="hidden rounded-full border border-white/10 bg-white/5 px-4 py-2 text-[11px] font-medium text-white hover:bg-white/15 lg:inline-block">
           Request a Quote
         </Link>
 

@@ -12,7 +12,7 @@ type Props = {
 export default function Img({ name, alt, className = "", sizes = "(min-width: 768px) 33vw, 100vw", priority = false }: Props) {
   return (
     <Image
-      src={`/images/${name}.jpg`}
+      src={`/images/${name}.jpg?v=20261216-hires`}
       alt={alt}
       fill
       sizes={sizes}
