@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { Database } from "@elegans/shared";
+import type { Database } from "@/lib/database.types";
 import { getSupabaseBrowserClient } from "@/lib/supabase";
 
 type Space = Database["public"]["Tables"]["spaces"]["Row"];
@@ -146,43 +146,66 @@ export default function SpacesPage() {
       .order("created_at", { ascending: false });
     if (requestError) throw requestError;
     const spaceNames = new Map(spaceRows.map((space) => [space.id, space.name]));
-    setRequests((data ?? []).map((request) => ({
+    return (data ?? []).map((request) => ({
       ...request,
       spaceName: spaceNames.get(request.space_id) ?? "Space",
-    })));
+    }));
   }, []);
-
-  const loadPortal = useCallback(async () => {
-    setError("");
-    const supabase = getSupabaseBrowserClient();
-    const { data: userData, error: userError } = await supabase.auth.getUser();
-    if (userError) throw userError;
-    if (!userData.user) {
-      router.replace("/login?next=/spaces");
-      return;
-    }
-
-    const [{ data: profile, error: profileError }, { data: spaceRows, error: spacesError }] =
-      await Promise.all([
-        supabase.from("customer_profiles").select("full_name, email").eq("id", userData.user.id).maybeSingle(),
-        supabase.from("spaces").select("*").eq("is_active", true).order("name"),
-      ]);
-    if (profileError) throw profileError;
-    if (spacesError) throw spacesError;
-    if (!profile) {
-      setError("Your client profile is not ready yet. Please sign out and sign in again, or contact support.");
-      return;
-    }
-    setClientName(profile.full_name);
-    setClientEmail(profile.email);
-    setSpaces(spaceRows ?? []);
-    await loadRequests(userData.user.id, spaceRows ?? []);
-  }, [loadRequests, router]);
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
-    void loadPortal()
+    async function fetchPortal() {
+      const supabase = getSupabaseBrowserClient();
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError) throw sessionError;
+      if (!sessionData.session) {
+        return { redirect: "/login?next=/spaces" as const };
+      }
+      const { data: userData, error: userError } = await supabase.auth.getUser();
+      if (userError) {
+        if (userError.name === "AuthSessionMissingError") {
+          return { redirect: "/login?next=/spaces" as const };
+        }
+        throw userError;
+      }
+      if (!userData.user) {
+        return { redirect: "/login?next=/spaces" as const };
+      }
+
+      const [{ data: profile, error: profileError }, { data: spaceRows, error: spacesError }] =
+        await Promise.all([
+          supabase.from("customer_profiles").select("full_name, email").eq("id", userData.user.id).maybeSingle(),
+          supabase.from("spaces").select("*").eq("is_active", true).order("name"),
+        ]);
+      if (profileError) throw profileError;
+      if (spacesError) throw spacesError;
+      if (!profile) {
+        return { missingProfile: true as const };
+      }
+      const nextSpaces = spaceRows ?? [];
+      const nextRequests = await loadRequests(userData.user.id, nextSpaces);
+      return { profile, spaces: nextSpaces, requests: nextRequests };
+    }
+
+    void fetchPortal()
+      .then((result) => {
+        if (!active) return;
+        setError("");
+        if ("redirect" in result && result.redirect) {
+          router.replace(result.redirect);
+          return;
+        }
+        if ("missingProfile" in result && result.missingProfile) {
+          setError("Your client profile is not ready yet. Please sign out and sign in again, or contact support.");
+          return;
+        }
+        if (result.profile) {
+          setClientName(result.profile.full_name);
+          setClientEmail(result.profile.email);
+          setSpaces(result.spaces ?? []);
+          setRequests(result.requests ?? []);
+        }
+      })
       .catch((cause: unknown) => {
         if (active) setError(cause instanceof Error ? cause.message : "Unable to load available spaces.");
       })
@@ -192,13 +215,13 @@ export default function SpacesPage() {
     return () => {
       active = false;
     };
-  }, [loadPortal]);
+  }, [loadRequests, router]);
 
   const spaceCount = useMemo(() => spaces.length, [spaces.length]);
 
   async function signOut() {
     const { error: signOutError } = await getSupabaseBrowserClient().auth.signOut();
-    if (signOutError) {
+    if (signOutError && signOutError.name !== "AuthSessionMissingError") {
       setError(signOutError.message);
       return;
     }
@@ -233,7 +256,8 @@ export default function SpacesPage() {
         event_notes: eventNotes.trim(),
       });
       if (insertError) throw insertError;
-      await loadRequests(userData.user.id, spaces);
+      const nextRequests = await loadRequests(userData.user.id, spaces);
+      setRequests(nextRequests);
       setSelectedSpace(null);
       setNotice("Your request has been sent to our team. We’ll be in touch to confirm the space.");
     } catch (cause) {

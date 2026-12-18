@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import type { Database } from "@elegans/shared";
+import type { Database } from "@/lib/database.types";
 import { getSupabaseBrowserClient } from "@/lib/supabase";
 
 type Space = Database["public"]["Tables"]["spaces"]["Row"];
@@ -147,13 +147,22 @@ export default function ManageSpacesPage() {
   const [notice, setNotice] = useState("");
   const [draft, setDraft] = useState<Draft | null>(null);
 
-  const loadWorkspace = useCallback(async () => {
+  const fetchWorkspace = useCallback(async () => {
     const supabase = getSupabaseBrowserClient();
+    const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+    if (sessionError) throw sessionError;
+    if (!sessionData.session) {
+      return { redirect: "/login" as const };
+    }
     const { data: userData, error: userError } = await supabase.auth.getUser();
-    if (userError) throw userError;
+    if (userError) {
+      if (userError.name === "AuthSessionMissingError") {
+        return { redirect: "/login" as const };
+      }
+      throw userError;
+    }
     if (!userData.user) {
-      router.replace("/login");
-      return;
+      return { redirect: "/login" as const };
     }
     const { data: staff, error: staffError } = await supabase
       .from("staff_profiles")
@@ -162,11 +171,8 @@ export default function ManageSpacesPage() {
       .maybeSingle();
     if (staffError) throw staffError;
     if (!staff || staff.status !== "active") {
-      router.replace("/spaces");
-      return;
+      return { redirect: "/spaces" as const };
     }
-    setStaffName(staff.full_name);
-    setIsAdmin(staff.role_tier === "admin");
 
     const [
       { data: spaceRows, error: spacesError },
@@ -180,14 +186,41 @@ export default function ManageSpacesPage() {
     if (spacesError) throw spacesError;
     if (requestsError) throw requestsError;
     if (customersError) throw customersError;
-    setSpaces(spaceRows ?? []);
-    setRequests(requestRows ?? []);
-    setCustomers(new Map((customerRows ?? []).map((customer) => [customer.id, customer])));
-  }, [router]);
+    return {
+      staffName: staff.full_name,
+      isAdmin: staff.role_tier === "admin",
+      spaces: spaceRows ?? [],
+      requests: requestRows ?? [],
+      customers: new Map((customerRows ?? []).map((customer) => [customer.id, customer])),
+    };
+  }, []);
+
+  const applyWorkspace = useCallback(
+    (result: Awaited<ReturnType<typeof fetchWorkspace>>) => {
+      if ("redirect" in result && result.redirect) {
+        router.replace(result.redirect);
+        return;
+      }
+      setStaffName(result.staffName ?? "");
+      setIsAdmin(Boolean(result.isAdmin));
+      setSpaces(result.spaces ?? []);
+      setRequests(result.requests ?? []);
+      setCustomers(result.customers ?? new Map());
+    },
+    [router],
+  );
+
+  const loadWorkspace = useCallback(async () => {
+    const result = await fetchWorkspace();
+    applyWorkspace(result);
+  }, [applyWorkspace, fetchWorkspace]);
 
   useEffect(() => {
     let active = true;
-    void loadWorkspace()
+    void fetchWorkspace()
+      .then((result) => {
+        if (active) applyWorkspace(result);
+      })
       .catch((cause: unknown) => {
         if (active) setError(cause instanceof Error ? cause.message : "Unable to load the spaces workspace.");
       })
@@ -195,15 +228,19 @@ export default function ManageSpacesPage() {
         if (active) setLoading(false);
       });
     const refresh = window.setInterval(() => {
-      void loadWorkspace().catch((cause: unknown) => {
-        if (active) setError(cause instanceof Error ? cause.message : "Unable to refresh space requests.");
-      });
+      void fetchWorkspace()
+        .then((result) => {
+          if (active) applyWorkspace(result);
+        })
+        .catch((cause: unknown) => {
+          if (active) setError(cause instanceof Error ? cause.message : "Unable to refresh space requests.");
+        });
     }, 30_000);
     return () => {
       active = false;
       window.clearInterval(refresh);
     };
-  }, [loadWorkspace]);
+  }, [applyWorkspace, fetchWorkspace]);
 
   async function saveSpace(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -214,6 +251,12 @@ export default function ManageSpacesPage() {
       setError("The availability end date must be on or after the start date.");
       return;
     }
+    const parsedPrice = Number(draft.price);
+    if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+      setError("Please enter a valid non-negative price.");
+      return;
+    }
+    const formattedPrice = parsedPrice.toFixed(2);
     setSaving(true);
     try {
       const supabase = getSupabaseBrowserClient();
@@ -225,7 +268,7 @@ export default function ManageSpacesPage() {
       );
       if (draft.id) {
         const updates = {
-          price: Number(draft.price),
+          price: formattedPrice,
           currency: draft.currency,
           available_from: draft.availableFrom,
           available_until: draft.availableUntil,
@@ -238,7 +281,7 @@ export default function ManageSpacesPage() {
       } else {
         const { error: saveError } = await supabase.from("spaces").insert({
           name: draft.name.trim(),
-          price: Number(draft.price),
+          price: formattedPrice,
           currency: draft.currency,
           available_from: draft.availableFrom,
           available_until: draft.availableUntil,

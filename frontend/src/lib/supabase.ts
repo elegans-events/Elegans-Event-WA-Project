@@ -1,7 +1,7 @@
 "use client";
 
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import type { Database } from "@elegans/shared";
+import type { Database } from "@/lib/database.types";
 
 let browserClient: SupabaseClient<Database> | undefined;
 
