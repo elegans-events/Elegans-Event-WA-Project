@@ -46,7 +46,28 @@ export function initSentry(dsn: string | undefined, environment: string): void {
         dsn,
         environment,
         tracesSampleRate: environment === "production" ? 0.1 : 1.0,
-        sendDefaultPii: false,
+        dataCollection: {
+  userInfo: false,
+  cookies: false,
+  httpHeaders: false,
+  httpBodies: [],
+  urlQueryParams: false,
+  graphQL: {
+    document: false,
+    variables: false,
+  },
+  genAI: {
+    inputs: false,
+    outputs: false,
+  },
+  mcp: {
+    inputs: false,
+    outputs: false,
+  },
+  databaseQueryData: false,
+  queues: false,
+  stackFrameVariables: false,
+},
         beforeSend(event) {
           if (event.request?.headers) {
             for (const key of Object.keys(event.request.headers)) {

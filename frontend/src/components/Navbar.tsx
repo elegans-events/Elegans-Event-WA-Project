@@ -33,9 +33,14 @@ export default function Navbar() {
           })}
         </nav>
 
-        <Link href="/contact" className="hidden rounded-full border border-white/10 bg-white/5 px-4 py-2 text-[11px] font-medium text-white hover:bg-white/15 lg:inline-block">
-          Request a Quote
-        </Link>
+        <div className="hidden items-center gap-2 lg:flex">
+          <Link href="/spaces" className="rounded-full border border-white/10 bg-white/5 px-4 py-2 text-[11px] font-medium text-white hover:bg-white/15">
+            Book a Space
+          </Link>
+          <Link href="/contact" className="rounded-full border border-white/10 bg-white/5 px-4 py-2 text-[11px] font-medium text-white hover:bg-white/15">
+            Request a Quote
+          </Link>
+        </div>
 
         <button
           type="button"
@@ -63,7 +68,10 @@ export default function Navbar() {
               {item.label}
             </Link>
           ))}
-          <Link href="/contact" onClick={() => setOpen(false)} className="btn btn-rose mt-2 w-full justify-center">
+          <Link href="/spaces" onClick={() => setOpen(false)} className="btn btn-ghost mt-2 w-full justify-center">
+            Book a Space
+          </Link>
+          <Link href="/contact" onClick={() => setOpen(false)} className="btn btn-ghost mt-2 w-full justify-center">
             Request a Quote
           </Link>
         </nav>

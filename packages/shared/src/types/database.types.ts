@@ -121,6 +121,37 @@ export interface Database {
         created_at: string;
         updated_at: string;
       }>;
+      customer_profiles: TableDef<{
+        id: string;
+        full_name: string;
+        email: string;
+        phone: string | null;
+        created_at: string;
+        updated_at: string;
+      }>;
+      spaces: TableDef<{
+        id: string;
+        name: string;
+        price: string;
+        currency: CurrencyCode;
+        available_from: string;
+        available_until: string;
+        unavailable_dates: string[];
+        is_active: boolean;
+        created_by: string | null;
+        created_at: string;
+        updated_at: string;
+      }>;
+      space_booking_requests: TableDef<{
+        id: string;
+        client_id: string;
+        space_id: string;
+        requested_date: string;
+        event_notes: string;
+        status: "new" | "reviewing" | "approved" | "declined";
+        created_at: string;
+        updated_at: string;
+      }>;
       enquiries: TableDef<{
         id: string;
         enquiry_code: string;
