@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { InMemoryRateLimiter } from "../../src/lib/rate-limit.js";
+import { InMemoryRateLimiter } from "../../src/infrastructure/security/rate-limiter.js";
 import {
   canonicalRequestHash,
   generateInviteToken,
   hashInviteToken,
   timingSafeEqualHex,
-} from "../../src/lib/tokens.js";
+} from "../../src/infrastructure/security/tokens.js";
 
 describe("Phase 1 Cryptographic Tokens & Rate Limiter", () => {
   it("generates high-entropy URL-safe invite tokens and deterministic HMAC hashes", () => {

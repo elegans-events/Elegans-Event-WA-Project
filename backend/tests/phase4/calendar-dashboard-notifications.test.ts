@@ -5,22 +5,18 @@ import {
 import { describe, expect, it } from "vitest";
 import { createApp } from "../../src/app.js";
 import { parseEnv } from "../../src/env.js";
-import { createLogger } from "../../src/lib/logger.js";
-import type { TypedSupabaseClient } from "../../src/lib/supabase.js";
+import { type DashboardService } from "../../src/application/services/finance/dashboard.service.js";
+import { type CalendarService } from "../../src/application/services/operations/calendar.service.js";
+import { createSupabaseNotificationsService } from "../../src/application/services/platform/notifications.service.js";
 import {
   formatDateInTimezone,
   getCalendarWindow,
   zonedWallClockToUtcIso,
-} from "../../src/lib/timezone.js";
-import {
-  createCalendarRouter,
-  type CalendarService,
-} from "../../src/routes/calendar.js";
-import {
-  createDashboardRouter,
-  type DashboardService,
-} from "../../src/routes/dashboard.js";
-import { createSupabaseNotificationsService } from "../../src/routes/notifications.js";
+} from "../../src/domain/time/timezone.js";
+import { createCalendarRouter } from "../../src/http/routes/calendar.routes.js";
+import { createDashboardRouter } from "../../src/http/routes/dashboard.routes.js";
+import type { TypedSupabaseClient } from "../../src/infrastructure/db/supabase.js";
+import { createLogger } from "../../src/infrastructure/observability/logger.js";
 import type { AuthContext, AuthServiceAdapter } from "../../src/types.js";
 
 const TEST_ENV = parseEnv({

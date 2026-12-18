@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createApp } from "../../src/app.js";
 import { parseEnv } from "../../src/env.js";
-import { createLogger } from "../../src/lib/logger.js";
+import { createLogger } from "../../src/infrastructure/observability/logger.js";
 
 const SEED_PATH = resolve(process.cwd(), "../supabase/seed.sql");
 const OPENAPI_PATH = resolve(process.cwd(), "../docs/openapi.json");

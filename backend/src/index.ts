@@ -1,15 +1,16 @@
+import "./instrument.js";
 import { serve } from "@hono/node-server";
 import { createApp } from "./app.js";
 import { getEnv } from "./env.js";
-import { createPooledDb } from "./lib/db.js";
-import { createLogger } from "./lib/logger.js";
-import { initSentry } from "./lib/sentry.js";
-import { createAdminSupabaseClient } from "./lib/supabase.js";
+import { createPooledDb } from "./infrastructure/db/pool.js";
+import { createAdminSupabaseClient } from "./infrastructure/db/supabase.js";
+import { createLogger } from "./infrastructure/observability/logger.js";
+import { initSentry } from "./infrastructure/observability/sentry.js";
 
 const env = getEnv();
 const logger = createLogger(env.LOG_LEVEL, env.NODE_ENV);
 
-initSentry(env.SENTRY_DSN, env.NODE_ENV);
+initSentry(env.SENTRY_DSN, env.NODE_ENV, env.SENTRY_RELEASE);
 
 const dbConnection = createPooledDb(env.DATABASE_URL);
 const adminSupabase = createAdminSupabaseClient(env);

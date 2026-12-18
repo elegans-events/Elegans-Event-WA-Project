@@ -9,15 +9,16 @@ import {
 import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../../src/app.js";
 import { parseEnv } from "../../src/env.js";
-import { AppError, translateDatabaseError } from "../../src/lib/errors.js";
-import { createLogger } from "../../src/lib/logger.js";
-import type { EmailSender } from "../../src/lib/resend.js";
-import type { TypedSupabaseClient } from "../../src/lib/supabase.js";
+import { AppError } from "../../src/application/common/errors.js";
+import type { EmailSender } from "../../src/application/ports/email.port.js";
 import {
-  createPaymentsRouter,
   createSupabasePaymentsService,
   type PaymentsService,
-} from "../../src/routes/payments.js";
+} from "../../src/application/services/finance/payments.service.js";
+import { createPaymentsRouter } from "../../src/http/routes/payments.routes.js";
+import { translateDatabaseError } from "../../src/infrastructure/db/errors.js";
+import type { TypedSupabaseClient } from "../../src/infrastructure/db/supabase.js";
+import { createLogger } from "../../src/infrastructure/observability/logger.js";
 import type { AuthContext, AuthServiceAdapter } from "../../src/types.js";
 
 const MIGRATION_PATH = resolve(

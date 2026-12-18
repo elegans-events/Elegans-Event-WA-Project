@@ -5,13 +5,12 @@ import {
 import { describe, expect, it } from "vitest";
 import { createApp } from "../../src/app.js";
 import { parseEnv } from "../../src/env.js";
-import { AppError } from "../../src/lib/errors.js";
-import { createLogger } from "../../src/lib/logger.js";
-import { createEventsRouter, type EventsService } from "../../src/routes/events.js";
-import {
-  createPaymentsRouter,
-  type PaymentsService,
-} from "../../src/routes/payments.js";
+import { AppError } from "../../src/application/common/errors.js";
+import { type PaymentsService } from "../../src/application/services/finance/payments.service.js";
+import { type EventsService } from "../../src/application/services/operations/events.service.js";
+import { createEventsRouter } from "../../src/http/routes/events.routes.js";
+import { createPaymentsRouter } from "../../src/http/routes/payments.routes.js";
+import { createLogger } from "../../src/infrastructure/observability/logger.js";
 import type { AuthContext, AuthServiceAdapter } from "../../src/types.js";
 
 const TEST_ENV = parseEnv({

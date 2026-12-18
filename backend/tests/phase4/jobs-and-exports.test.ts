@@ -8,6 +8,13 @@ import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../../src/app.js";
 import { parseEnv } from "../../src/env.js";
 import {
+  createSupabaseExportsService,
+  type ExportsService,
+} from "../../src/application/services/platform/exports.service.js";
+import { createExportsRouter } from "../../src/http/routes/exports.routes.js";
+import type { TypedSupabaseClient } from "../../src/infrastructure/db/supabase.js";
+import { createLogger } from "../../src/infrastructure/observability/logger.js";
+import {
   buildCsvContent,
   neutralizeCsvCell,
   renderPrintablePdfBuffer,
@@ -16,13 +23,6 @@ import {
 } from "../../src/jobs/async-export-job.js";
 import { runDailyTaskReminders } from "../../src/jobs/daily-task-reminders.js";
 import { runUpcomingShiftReminders } from "../../src/jobs/upcoming-shift-reminders.js";
-import { createLogger } from "../../src/lib/logger.js";
-import type { TypedSupabaseClient } from "../../src/lib/supabase.js";
-import {
-  createExportsRouter,
-  createSupabaseExportsService,
-  type ExportsService,
-} from "../../src/routes/exports.js";
 import type { AuthContext, AuthServiceAdapter } from "../../src/types.js";
 
 const TEST_ENV = parseEnv({
@@ -274,7 +274,8 @@ describe("Phase 4: Trigger.dev Jobs, Idempotency & Exports RBAC", () => {
           const b = {
             select: () => b,
             neq: () => b,
-            is: () =>
+            is: () => b,
+            lt: () =>
               Promise.resolve({
                 data: [
                   {
@@ -304,6 +305,7 @@ describe("Phase 4: Trigger.dev Jobs, Idempotency & Exports RBAC", () => {
         if (table === "events") {
           const b = {
             select: () => b,
+            in: () => b,
             is: () =>
               Promise.resolve({
                 data: [{ id: eventId, title: "Clifton Walima" }],
@@ -1521,7 +1523,8 @@ describe("Phase 4: Trigger.dev Jobs, Idempotency & Exports RBAC", () => {
             const b = {
               select: () => b,
               neq: () => b,
-              is: () =>
+              is: () => b,
+              lt: () =>
                 Promise.resolve({
                   data: [
                     {
@@ -1542,6 +1545,7 @@ describe("Phase 4: Trigger.dev Jobs, Idempotency & Exports RBAC", () => {
           if (table === "events") {
             const b = {
               select: () => b,
+              in: () => b,
               is: () =>
                 Promise.resolve({
                   data: [{ id: eventId, title: "Clifton Walima" }],

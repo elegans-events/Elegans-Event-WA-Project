@@ -61,6 +61,8 @@ const EnvSchema = z.object({
   SENTRY_RELEASE: z.string().optional(),
   TURNSTILE_SECRET_KEY: z.string().min(1).optional(),
   RATE_LIMIT_REDIS_URL: z.string().optional(),
+  UPSTASH_REDIS_REST_URL: z.string().url().optional(),
+  UPSTASH_REDIS_REST_TOKEN: z.string().min(1).optional(),
 });
 
 export type AppEnv = z.infer<typeof EnvSchema>;

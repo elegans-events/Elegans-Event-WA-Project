@@ -4,7 +4,7 @@ import { createRoute } from "@hono/zod-openapi";
 import { describe, expect, it } from "vitest";
 import { createApp } from "../../src/app.js";
 import { parseEnv } from "../../src/env.js";
-import { createLogger } from "../../src/lib/logger.js";
+import { createLogger } from "../../src/infrastructure/observability/logger.js";
 
 function buildTestDeps(
   overrides: Partial<Parameters<typeof createApp>[0]> = {},

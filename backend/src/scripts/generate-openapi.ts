@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createApp } from "../app.js";
 import { parseEnv } from "../env.js";
-import { createLogger } from "../lib/logger.js";
+import { createLogger } from "../infrastructure/observability/logger.js";
 
 const OUTPUT_PATH = resolve(process.cwd(), "../docs/openapi.json");
 

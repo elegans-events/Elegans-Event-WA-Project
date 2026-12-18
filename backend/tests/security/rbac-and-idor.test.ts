@@ -6,11 +6,11 @@ import {
 import { describe, expect, it } from "vitest";
 import { createApp } from "../../src/app.js";
 import { parseEnv } from "../../src/env.js";
-import { createLogger } from "../../src/lib/logger.js";
-import type { TypedSupabaseClient } from "../../src/lib/supabase.js";
-import { createSupabaseClientsService } from "../../src/routes/clients.js";
-import { createSupabaseEventsService } from "../../src/routes/events.js";
-import { createSupabaseTasksService } from "../../src/routes/tasks.js";
+import { createSupabaseClientsService } from "../../src/application/services/crm/clients.service.js";
+import { createSupabaseEventsService } from "../../src/application/services/operations/events.service.js";
+import { createSupabaseTasksService } from "../../src/application/services/operations/tasks.service.js";
+import type { TypedSupabaseClient } from "../../src/infrastructure/db/supabase.js";
+import { createLogger } from "../../src/infrastructure/observability/logger.js";
 import type { AuthContext, AuthServiceAdapter } from "../../src/types.js";
 
 const TEST_ENV = parseEnv({

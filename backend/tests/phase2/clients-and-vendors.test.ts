@@ -9,19 +9,17 @@ import {
 import { describe, expect, it } from "vitest";
 import { createApp } from "../../src/app.js";
 import { parseEnv } from "../../src/env.js";
-import { AppError } from "../../src/lib/errors.js";
-import { createLogger } from "../../src/lib/logger.js";
-import type { TypedSupabaseClient } from "../../src/lib/supabase.js";
+import { AppError } from "../../src/application/common/errors.js";
 import {
-  createClientsRouter,
   createSupabaseClientsService,
   type ClientDetailResponse,
   type ClientsService,
-} from "../../src/routes/clients.js";
-import {
-  createVendorsRouter,
-  type VendorsService,
-} from "../../src/routes/vendors.js";
+} from "../../src/application/services/crm/clients.service.js";
+import { type VendorsService } from "../../src/application/services/operations/vendors.service.js";
+import { createClientsRouter } from "../../src/http/routes/clients.routes.js";
+import { createVendorsRouter } from "../../src/http/routes/vendors.routes.js";
+import type { TypedSupabaseClient } from "../../src/infrastructure/db/supabase.js";
+import { createLogger } from "../../src/infrastructure/observability/logger.js";
 import type { AuthContext, AuthServiceAdapter } from "../../src/types.js";
 
 const TEST_ENV = parseEnv({
