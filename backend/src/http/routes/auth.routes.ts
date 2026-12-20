@@ -271,7 +271,7 @@ export function createAuthRouter(
       email,
     );
     const primaryOrigin = deps.env.FRONTEND_ORIGIN[0] ?? "http://localhost:3000";
-    const redirectTo = `${primaryOrigin.replace(/\/$/, "")}/reset-password`;
+    const redirectTo = `${primaryOrigin.replace(/\/$/, "")}/confirm-password`;
     try {
       await ops.sendPasswordReset(email, redirectTo);
     } catch (err) {

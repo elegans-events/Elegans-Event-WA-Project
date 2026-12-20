@@ -36,28 +36,6 @@ export const SERVICES = [
   { title: "Event Coordination", img: "svc-coord", href: "/services", text: "Masterful on-the-day coordination allowing you to remain completely present with your honored guests." },
 ];
 
-export type GalleryItem = { img: string; title: string; place: string; label: string; cat: string; baked?: boolean };
-
-export const GALLERY: GalleryItem[] = [
-  { img: "gal-ceremony", title: "A Midsummer Garden Ceremony", place: "Villa Balbiano, Lake Como", label: "Weddings", cat: "Weddings" },
-  { img: "gal-leaders", title: "Executive Leaders Summit", place: "Mayfair, London", label: "Corporate", cat: "Corporate", baked: true },
-  { img: "gal-chateau", title: "Château Twilight Gala", place: "Provence, France", label: "Occasions", cat: "Occasions", baked: true },
-  { img: "gal-nuptials", title: "Glasshouse Nuptials", place: "The Cotswolds", label: "Weddings", cat: "Weddings", baked: true },
-  { img: "gal-rooftop", title: "Haute Joaillerie Launch", place: "Manhattan, NY", label: "Corporate", cat: "Corporate", baked: true },
-];
-
-export const GALA = { img: "gala-wide", title: "An Enchanted Parisian Grand Gala", place: "Hôtel de Crillon, Paris", label: "Occasions" };
-
-export const GALLERY_NOTE = "Only the client's actual event photographs appear in this gallery.";
-
-export const HOME_GALLERY = [
-  { img: "hg-1", label: "Weddings" },
-  { img: "hg-2", label: "Corporate" },
-  { img: "hg-3", label: "Florals" },
-  { img: "hg-4", label: "Corporate" },
-  { img: "hg-5", label: "Celebration" },
-];
-
 export const PROCESS = [
   { title: "Discover", text: "We listen first: your artistic vision, guest dynamics, and sensory priorities." },
   { title: "Design", text: "Concept, bespoke palette, spatial styling, and architectural moodboarding tailored to your story." },

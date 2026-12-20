@@ -4,24 +4,10 @@ import FeatureList from "@/components/FeatureList";
 import ServiceGrid from "@/components/ServiceGrid";
 import CtaPanel from "@/components/CtaPanel";
 import Img from "@/components/Img";
+import { HomeGalleryGrid } from "@/components/PublicGallerySections";
 import { Accent, Btn, Check } from "@/components/Ui";
-import { LABEL_ICONS } from "@/components/Icons";
-import { HOME_GALLERY } from "@/lib/data";
 
 const floatChip = "absolute rounded-full border border-white/10 bg-black/40 px-3 py-1 text-[10px] text-white/80 backdrop-blur";
-
-function GalleryTile({ g }: { g: { img: string; label: string } }) {
-  const Icon = LABEL_ICONS[g.label as keyof typeof LABEL_ICONS];
-  return (
-    <div className="relative h-44 overflow-hidden rounded-2xl sm:h-56">
-      <Img name={g.img} alt={`${g.label} at an Élégans event`} sizes="(min-width: 768px) 60vw, 100vw" />
-      <span className="absolute bottom-3 left-3 z-10 inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-black/45 px-3 py-1.5 text-[10px] text-white/90 backdrop-blur">
-        {Icon && <Icon size={12} className="text-white/80" />}
-        {g.label}
-      </span>
-    </div>
-  );
-}
 
 export default function HomePage() {
   return (
@@ -148,12 +134,7 @@ export default function HomePage() {
         <div className="mx-auto max-w-page">
           <p className="eyebrow text-center">Our work</p>
           <h2 className="mt-2 text-center text-3xl sm:text-4xl">Event <Accent>gallery</Accent></h2>
-          <div className="mt-10 grid grid-cols-1 gap-3 sm:grid-cols-[13fr_7fr]">
-            {HOME_GALLERY.slice(0, 2).map((g) => <GalleryTile key={g.img} g={g} />)}
-          </div>
-          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-[1.12fr_1.41fr_1fr]">
-            {HOME_GALLERY.slice(2).map((g) => <GalleryTile key={g.img} g={g} />)}
-          </div>
+          <HomeGalleryGrid />
         </div>
       </section>
 

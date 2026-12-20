@@ -4,18 +4,68 @@ import { useState } from "react";
 import { Bookmark, CalendarDays, CheckCircle2, ClipboardList, Clock, DollarSign, MessageSquare, Pencil, Plus, Users } from "lucide-react";
 import { useApi, useMe } from "@/lib/hooks";
 import { Badge, Card, CardHeader, Pills, Stat, State, Table, taskBadge, PageHeader } from "@/components/DashboardUi";
-import { fmtDate, fmtMoney, fmtTime, label } from "@/lib/utils";
+import { fmtDate, fmtMoney, fmtTime } from "@/lib/utils";
 
-function Activity({ rows }: { rows: any[] }) {
+interface ActivityEntry {
+  id: string;
+  kind?: string;
+  title: string;
+  subtitle: string;
+  createdAt: string;
+}
+
+interface DashboardEvent {
+  id: string;
+  title: string;
+  clientName: string;
+  eventDate: string;
+  startTime: string;
+  venue: string;
+  status: string;
+}
+
+interface DashboardTask {
+  id: string;
+  title: string;
+  eventTitle: string;
+  assignedToName?: string;
+  dueAt: string;
+  priority: string;
+  status: string;
+  isOverdue?: boolean;
+}
+
+interface DashboardResponse {
+  kpis?: {
+    totalClients?: number;
+    totalEnquiries?: number;
+    upcomingEvents?: number;
+    confirmedBookings?: number;
+    pendingPayments?: number;
+    outstandingBalances?: string;
+    primaryCurrency?: string;
+    assignedTasksTotal?: number;
+    pendingCount?: number;
+    inProgressCount?: number;
+    completedCount?: number;
+  };
+  upcomingEvents?: DashboardEvent[];
+  upcomingAssignedEvents?: DashboardEvent[];
+  recentActivity?: ActivityEntry[];
+  attentionTasks?: DashboardTask[];
+}
+
+function Activity({ rows }: { rows: ActivityEntry[] }) {
   return (<Card><CardHeader title="Recent activity" />
     <ul className="divide-y divide-line px-5">{rows.length === 0 && <li className="py-8 text-center text-sm text-neutral-500">No recent activity</li>}
       {rows.map((a) => <li key={a.id} className="flex gap-3 py-3"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-sand text-rose-deep">{a.kind?.includes("payment") ? <DollarSign size={14} /> : a.kind?.includes("update") ? <Pencil size={14} /> : <Plus size={14} />}</span>
         <div className="min-w-0"><p className="truncate text-sm font-medium">{a.title}</p><p className="truncate text-xs text-neutral-500">{a.subtitle} · {fmtDate(a.createdAt)}</p></div></li>)}</ul></Card>);
 }
+
 export default function Dashboard({ base }: { base: "admin" | "staff" }) {
   const { me } = useMe(); const admin = base === "admin";
-  const [tab, setTab] = useState("attention");
-  const { data, loading, error, reload } = useApi<any>(admin ? "/dashboard/admin" : "/dashboard/coordinator", admin ? {} : { tab });
+  const [tab, setTab] = useState("all");
+  const { data, loading, error, reload } = useApi<DashboardResponse>(admin ? "/dashboard/admin" : "/dashboard/coordinator", admin ? {} : { tab });
   const k = data?.kpis || {}; const cur = k.primaryCurrency || "USD";
   return (<>
     <PageHeader title={`Welcome back, ${me?.fullName?.split(" ")[0] || ""}`} sub={admin ? "Here is what is happening across your business today." : "Here is an overview of your assigned tasks, upcoming events, and schedule updates today."} />
@@ -39,10 +89,10 @@ export default function Dashboard({ base }: { base: "admin" | "staff" }) {
             { h: "Date & time", r: (e) => <>{fmtDate(e.eventDate)}<span className="block text-xs text-neutral-500">{fmtTime(e.startTime)}</span></> },
             { h: "Venue", r: (e) => e.venue }, { h: "Status", r: (e) => <Badge v={e.status} /> }]} /></Card>
         <Activity rows={data.recentActivity || []} /></div>
-      <Card><CardHeader title="Tasks requiring attention" right={admin ? <Link className="text-xs text-rose-deep" href="/admin/tasks">View all</Link> : <div className="flex items-center gap-3"><Pills value={tab} onChange={setTab} options={[{ v: "attention", l: "Attention" }, { v: "overdue", l: "Overdue" }, { v: "due_soon", l: "Due soon" }, { v: "completed", l: "Completed" }]} /><Link className="text-xs text-rose-deep" href="/staff/tasks">View all</Link></div>} />
+      <Card><CardHeader title="Tasks requiring attention" right={admin ? <Link className="text-xs text-rose-deep" href="/admin/tasks">View all</Link> : <div className="flex items-center gap-3"><Pills value={tab} onChange={setTab} options={[{ v: "all", l: "All" }, { v: "overdue", l: "Overdue" }, { v: "due_soon", l: "Due soon" }, { v: "completed", l: "Completed" }]} /><Link className="text-xs text-rose-deep" href="/staff/tasks">View all</Link></div>} />
         <Table rows={data.attentionTasks || []} empty="Nothing needs attention" cols={[
           { h: "Task", r: (t) => <Link href={`/${base}/tasks/${t.id}`} className="font-medium hover:text-rose-deep">{t.title}<span className="block text-xs font-normal text-neutral-500">{t.eventTitle}</span></Link> },
-          ...(admin ? [{ h: "Assigned staff", r: (t: any) => t.assignedToName }] : []),
+          ...(admin ? [{ h: "Assigned staff", r: (t: DashboardTask) => t.assignedToName }] : []),
           { h: "Due date", r: (t) => fmtDate(t.dueAt) }, { h: "Priority", r: (t) => <Badge v={t.priority} /> }, { h: "Status", r: (t) => taskBadge(t) }]} /></Card>
     </div>}</State></>);
 }

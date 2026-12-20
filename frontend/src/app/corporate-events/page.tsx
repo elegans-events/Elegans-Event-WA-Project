@@ -43,9 +43,9 @@ export default function CorporatePage() {
         title={<>Corporate Event <Accent>Gallery</Accent></>}
         filters={[
           { label: "All", cat: null },
-          { label: "Corporate Events", cat: "Corporate" },
-          { label: "Event Setup", cat: "Weddings" },
-          { label: "Venues", cat: "Occasions" },
+          { label: "Corporate Events", cat: "corporate" },
+          { label: "Event Setup", cat: "weddings" },
+          { label: "Venues", cat: "occasions" },
         ]}
       />
 

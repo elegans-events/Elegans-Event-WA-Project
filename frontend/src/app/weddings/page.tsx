@@ -51,6 +51,7 @@ export default function WeddingsPage() {
         eyebrow="Wedding gallery"
         title={<>Moments we have <Accent>styled</Accent></>}
         description="Decoration, venues and events from real weddings. Only the client's actual photographs appear here."
+        defaultCategory="weddings"
       />
 
       <CtaPanel

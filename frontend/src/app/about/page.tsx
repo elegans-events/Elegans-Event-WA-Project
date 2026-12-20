@@ -139,9 +139,9 @@ export default function AboutPage() {
         title={<>Event <Accent>gallery</Accent></>}
         filters={[
           { label: "All", cat: null },
-          { label: "Weddings", cat: "Weddings" },
-          { label: "Corporate", cat: "Corporate" },
-          { label: "Occasions", cat: "Occasions" },
+          { label: "Weddings", cat: "weddings" },
+          { label: "Corporate", cat: "corporate" },
+          { label: "Occasions", cat: "occasions" },
         ]}
       />
 

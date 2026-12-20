@@ -5,8 +5,8 @@ import SplitIntro from "@/components/SplitIntro";
 import FeatureList from "@/components/FeatureList";
 import CtaPanel from "@/components/CtaPanel";
 import Img from "@/components/Img";
+import { SpecialOccasionsGallerySection } from "@/components/PublicGallerySections";
 import { Accent, Btn } from "@/components/Ui";
-import { GALLERY_NOTE } from "@/lib/data";
 
 export const metadata: Metadata = { title: "Special Occasions" };
 
@@ -17,16 +17,6 @@ const occasions = [
   { title: "Galas", img: "oc-galas", cta: "Enquire for galas", text: "Grand formal evenings featuring refined ballroom styling, dramatic lighting, live performances, and polished guest management from arrival to final toast." },
   { title: "Themed Parties", img: "oc-themed", cta: "Enquire for themed parties", text: "Immersive, creatively styled celebrations brought to life with custom props, atmospheric lighting, curated music, and cohesive visual storytelling." },
 ];
-
-const styled = [
-  { img: "sg-1", tag: "Birthdays", place: "Private Estate Reception", title: "Candlelit Milestone Birthday Dinner", baked: false },
-  { img: "sg-2", tag: "Anniversaries", place: "Silver & Gold Anniversary", title: "Intimate Gathering", baked: true },
-  { img: "sg-3", tag: "Themed Parties", place: "Midnight Velvet Soirée", title: "Bespoke Decor", baked: true },
-  { img: "sg-4", tag: "Occasions", place: "Luxury Hospitality", title: "Euphoria Twilight Celebration", baked: true },
-  { img: "sg-5", tag: "Fundraisers", place: "The Cotswolds", title: "Glasshouse Nuptials", baked: true },
-];
-
-const chip = "absolute left-3 top-3 z-10 rounded-full bg-black/50 px-2.5 py-1 text-[9px] uppercase tracking-wider backdrop-blur";
 
 export default function SpecialOccasionsPage() {
   return (
@@ -101,29 +91,8 @@ export default function SpecialOccasionsPage() {
             <h2 className="text-3xl sm:text-4xl">Celebrations we have <Accent>styled</Accent></h2>
             <p className="max-w-xs text-xs leading-relaxed text-white/55 md:text-right">A visual showcase of birthday celebrations, anniversaries, galas, and themed private events.</p>
           </div>
-          <div className="mt-8 grid grid-cols-2 gap-3 md:grid-cols-3 md:auto-rows-[10rem]">
-            {styled.map((s, i) => (
-              <figure key={s.img} className={`relative overflow-hidden rounded-2xl ${i === 0 ? "col-span-2 h-56 md:col-span-1 md:row-span-2 md:h-auto" : "h-36 md:h-auto"}`}>
-                <Img name={s.img} alt={`${s.title}, ${s.place}`} />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent" />
-                <span className={chip}>{s.tag}</span>
-                <figcaption className="absolute bottom-3 left-4 right-3 z-10">
-                  <span className="block text-[8px] uppercase tracking-[0.15em] text-rose/80">{s.place}</span>
-                  <span className="block text-xs sm:text-sm">{s.title}</span>
-                </figcaption>
-              </figure>
-            ))}
-          </div>
-          <figure className="relative mt-3 h-64 overflow-hidden rounded-2xl sm:h-80 md:h-[26rem]">
-            <Img name="so-wide" alt="An Enchanted Evening Gala, grand ballroom production" sizes="100vw" />
-            <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent" />
-            <span className={chip}>Galas &amp; Celebrations</span>
-            <figcaption className="absolute bottom-4 left-5 z-10">
-              <span className="block text-[8px] uppercase tracking-[0.15em] text-rose/80">Grand Ballroom Production</span>
-              <span className="block text-lg">An Enchanted Evening Gala</span>
-            </figcaption>
-          </figure>
-          <p className="mt-3 text-[11px] text-white/40">{GALLERY_NOTE}</p>
+          <SpecialOccasionsGallerySection />
+          <p className="mt-3 text-[11px] text-white/40">Only the client&apos;s actual event photographs appear in this gallery.</p>
         </div>
       </section>
 

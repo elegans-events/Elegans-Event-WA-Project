@@ -3,7 +3,11 @@ import { LOGIN_PATH, supabase } from "./supabase";
 const API_URL = process.env.NEXT_PUBLIC_API_URL;
 const API_BASE = (API_URL || "http://localhost:8787").replace(/\/$/, "");
 
-export type Row = Record<string, any>;
+export type QueryParams = Record<string, string | number | boolean | null | undefined>;
+
+export function errMsg(cause: unknown, fallback = "Request failed."): string {
+  return cause instanceof Error ? cause.message : fallback;
+}
 
 export class ApiError extends Error {
   status: number;
@@ -18,7 +22,7 @@ export class ApiError extends Error {
   }
 }
 
-export function qs(query?: Row) {
+export function qs(query?: QueryParams) {
   if (!query) return "";
   const params = new URLSearchParams();
   Object.entries(query).forEach(([key, value]) => {
@@ -30,9 +34,9 @@ export function qs(query?: Row) {
   return search ? `?${search}` : "";
 }
 
-export async function api<T = Row>(
+export async function api<T = Record<string, unknown>>(
   path: string,
-  options: { method?: string; body?: any; query?: Row } = {},
+  options: { method?: string; body?: unknown; query?: QueryParams } = {},
 ): Promise<T> {
   const { data } = await supabase().auth.getSession();
   const token = data.session?.access_token;
@@ -68,32 +72,40 @@ export async function api<T = Row>(
   return json as T;
 }
 
-export async function download(path: string, filename: string) {
-  const { data } = await supabase().auth.getSession();
-  const response = await fetch(`${API_BASE}/api${path}`, {
-    headers: { Authorization: `Bearer ${data.session?.access_token}` },
-  });
-  if (!response.ok) throw new ApiError(`Request failed (${response.status})`, response.status);
-  const blob = await response.blob();
-  const anchor = document.createElement("a");
-  anchor.href = URL.createObjectURL(blob);
-  anchor.download = filename;
-  anchor.click();
-  URL.revokeObjectURL(anchor.href);
+export async function publicGet<T = Record<string, unknown>>(path: string, query?: QueryParams): Promise<T> {
+  const response = await fetch(`${API_BASE}/api${path}${qs(query)}`);
+  const text = await response.text();
+  const json = text ? JSON.parse(text) : null;
+  if (!response.ok) {
+    const error = json?.error || {};
+    throw new ApiError(
+      error.message || `Request failed (${response.status})`,
+      response.status,
+      error.code,
+      error.fieldErrors,
+    );
+  }
+  return json as T;
 }
 
-export async function getUsers() {
-  if (!API_URL) {
-    throw new Error("API URL is not configured");
-  }
-
-  const response = await fetch(`${API_URL}/api/users`);
-
+export async function publicPost<T = Record<string, unknown>>(path: string, body: unknown): Promise<T> {
+  const response = await fetch(`${API_BASE}/api${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const text = await response.text();
+  const json = text ? JSON.parse(text) : null;
   if (!response.ok) {
-    throw new Error("Failed to fetch users");
+    const error = json?.error || {};
+    throw new ApiError(
+      error.message || `Request failed (${response.status})`,
+      response.status,
+      error.code,
+      error.fieldErrors,
+    );
   }
-
-  return response.json();
+  return json as T;
 }
 
 export interface PublicEnquiryPayload {

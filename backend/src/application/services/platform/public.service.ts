@@ -29,6 +29,7 @@ export interface PublicAndGalleryService {
     message: string;
   }>;
   listPublicGallery(query: GalleryListQuery): Promise<{ items: GalleryItem[] }>;
+  listAdminGallery(query: GalleryListQuery): Promise<{ items: GalleryItem[] }>;
   createGalleryUploadUrl(params: {
     input: GalleryUploadUrlRequest;
     actor: AuthContext;
@@ -261,6 +262,36 @@ export function createSupabasePublicAndGalleryService(
           code: ERROR_CODES.INTERNAL_ERROR,
           status: 500,
           message: "Failed to load curated gallery items.",
+          cause: error,
+        });
+      }
+
+      return {
+        items: (data ?? []).map(mapGalleryRow),
+      };
+    },
+
+    async listAdminGallery(query) {
+      const admin = requireAdminSupabase(deps);
+
+      let req = admin.from("gallery_items").select("*");
+
+      if (query.category !== "all") {
+        req = req.eq("category", query.category);
+      }
+      if (query.featuredOnly) {
+        req = req.eq("is_featured", true);
+      }
+
+      const { data, error } = await req
+        .order("display_order", { ascending: true })
+        .order("created_at", { ascending: false });
+
+      if (error) {
+        throw new AppError({
+          code: ERROR_CODES.INTERNAL_ERROR,
+          status: 500,
+          message: "Failed to load gallery items.",
           cause: error,
         });
       }

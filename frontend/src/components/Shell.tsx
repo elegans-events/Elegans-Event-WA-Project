@@ -2,8 +2,8 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { ReactNode, useEffect, useState } from "react";
-import { Bell, Bookmark, Calendar, CalendarDays, CreditCard, LayoutGrid, ListChecks, MessageSquare, Settings, UserCog, Users, Layers, Search, Menu } from "lucide-react";
-import type { Row } from "@/lib/api";
+import { Bell, Bookmark, Calendar, CalendarDays, CreditCard, Download, Image as ImageIcon, LayoutGrid, ListChecks, MessageSquare, Settings, ShieldCheck, UserCog, Users, Layers, Search, Menu } from "lucide-react";
+import type { PageMeta } from "@/lib/types";
 import { useApi, useMe } from "@/lib/hooks";
 import { cx, label } from "@/lib/utils";
 import { resolveAvatarUrl } from "@/lib/avatars";
@@ -12,7 +12,7 @@ import { Avatar, Spinner } from "./DashboardUi";
 const ADMIN_NAV = [
   ["Dashboard", "/admin", LayoutGrid], ["Calendar", "/admin/calendar", Calendar], ["Spaces", "/admin/spaces", Layers], ["Clients", "/admin/clients", Users], ["Enquiries", "/admin/enquiries", MessageSquare],
   ["Events", "/admin/events", CalendarDays], ["Bookings", "/admin/bookings", Bookmark], ["Vendors", "/admin/vendors", Layers], ["Payments", "/admin/payments", CreditCard],
-  ["Tasks", "/admin/tasks", ListChecks], ["Staff Management", "/admin/staff", UserCog], ["Settings", "/admin/settings", Settings],
+  ["Tasks", "/admin/tasks", ListChecks], ["Gallery", "/admin/gallery", ImageIcon], ["Staff Management", "/admin/staff", UserCog], ["Exports", "/admin/exports", Download], ["Audit Logs", "/admin/audit-logs", ShieldCheck], ["Notifications", "/admin/notifications", Bell], ["Settings", "/admin/settings", Settings],
 ] as const;
 const STAFF_NAV = [
   ["Dashboard", "/staff", LayoutGrid], ["Calendar", "/staff/calendar", Calendar], ["Spaces", "/staff/spaces", Layers], ["Clients", "/staff/clients", Users], ["Events", "/staff/events", CalendarDays],
@@ -22,14 +22,30 @@ const STAFF_NAV = [
 export function Shell({ role, children }: { role: "admin" | "staff"; children: ReactNode }) {
   const path = usePathname(); const router = useRouter();
   const { me, loading, error, reload: reloadMe } = useMe();
-  const unread = useApi<Row>("/notifications", { filter: "unread", pageSize: 1 });
+  const canPoll = Boolean(me && !me.mustChangePassword);
+  const unread = useApi<{ unreadCount?: number; meta?: PageMeta }>(canPoll ? "/notifications" : null, { filter: "unread", pageSize: 1 });
   const [open, setOpen] = useState(false); const [q, setQ] = useState("");
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [avatarError, setAvatarError] = useState("");
   const tier = me?.roleTier;
-  useEffect(() => { if (tier) { const want = tier === "admin" ? "admin" : "staff"; if (want !== role) router.replace(want === "admin" ? "/admin" : "/staff"); } }, [tier, role, router]);
   useEffect(() => {
-    const refreshProfile = () => reloadMe();
+    if (me?.mustChangePassword) {
+      router.replace("/complete-first-login");
+      return;
+    }
+    if (tier) {
+      const want = tier === "admin" ? "admin" : "staff";
+      if (want !== role) router.replace(want === "admin" ? "/admin" : "/staff");
+    }
+  }, [me?.mustChangePassword, tier, role, router]);
+  useEffect(() => {
+    if (!error) return;
+    if (error.toLowerCase().includes("staff profile was not found")) {
+      router.replace("/spaces");
+    }
+  }, [error, router]);
+  useEffect(() => {
+    const refreshProfile = () => { void reloadMe(); };
     window.addEventListener("profile-updated", refreshProfile);
     return () => window.removeEventListener("profile-updated", refreshProfile);
   }, [reloadMe]);
@@ -50,10 +66,10 @@ export function Shell({ role, children }: { role: "admin" | "staff"; children: R
       });
     return () => { active = false; };
   }, [me?.avatarUrl]);
-  if (loading) return <div className="min-h-screen"><Spinner /></div>;
+  if (loading || me?.mustChangePassword) return <div className="min-h-screen"><Spinner /></div>;
   if (error || !me) return <div className="grid min-h-screen place-items-center p-6 text-sm text-red-700">{error || "Could not load your account."}</div>;
   const nav = role === "admin" ? ADMIN_NAV : STAFF_NAV; const base = `/${role}`;
-  const unreadCount = unread.data?.meta?.total ?? unread.data?.unreadCount ?? 0;
+  const unreadCount = unread.data?.unreadCount ?? unread.data?.meta?.total ?? 0;
   const active = (href: string) => (href === base ? path === base : path.startsWith(href));
   return (<div className="dashboard-shell min-h-screen lg:flex">
     <aside className={cx("fixed inset-y-0 left-0 z-40 flex w-64 flex-col bg-ink text-white transition-transform lg:static lg:translate-x-0", open ? "translate-x-0" : "-translate-x-full")}>
