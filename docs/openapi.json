@@ -1685,6 +1685,11 @@
                     "type": "string",
                     "maxLength": 254,
                     "format": "email"
+                  },
+                  "turnstileToken": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096
                   }
                 },
                 "required": [

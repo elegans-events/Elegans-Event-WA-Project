@@ -4,6 +4,7 @@ import { AppError } from "../../application/common/errors.js";
 import { createSupabaseAuthAdapter } from "../../infrastructure/auth/supabase-auth.adapter.js";
 import { createUserSupabaseClient } from "../../infrastructure/db/supabase.js";
 import type { AppBindings, AppDependencies } from "../../types.js";
+import { RATE_LIMIT_POLICIES } from "./rate-limit.middleware.js";
 
 const LAST_ACTIVE_TOUCH_INTERVAL_MS = 120_000;
 
@@ -26,11 +27,11 @@ export function createAuthMiddleware(
     }
 
     const token = authHeader.slice("Bearer ".length).trim();
-    if (!token) {
+    if (!token || (!deps.authService && token.split(".").length !== 3)) {
       throw new AppError({
         code: ERROR_CODES.UNAUTHENTICATED,
         status: 401,
-        message: "Bearer token cannot be empty.",
+        message: "Missing or malformed Authorization Bearer token.",
       });
     }
 
@@ -99,6 +100,23 @@ export function createAuthMiddleware(
     c.set("userId", authContext.userId);
     c.set("auth", authContext);
     c.set("userSupabase", createUserSupabaseClient(deps.env, token));
+
+    if (deps.rateLimiter) {
+      const userLimit = await deps.rateLimiter.consume(
+        `${RATE_LIMIT_POLICIES.GENERAL_API_USER.name}:user:${authContext.userId}`,
+        RATE_LIMIT_POLICIES.GENERAL_API_USER.limit,
+        RATE_LIMIT_POLICIES.GENERAL_API_USER.windowMs,
+      );
+      if (!userLimit.allowed) {
+        c.header("Retry-After", String(userLimit.retryAfterSeconds));
+        throw new AppError({
+          code: ERROR_CODES.RATE_LIMIT_EXCEEDED,
+          status: 429,
+          message: "Too many requests. Please wait before trying again.",
+          details: { retryAfterSeconds: userLimit.retryAfterSeconds },
+        });
+      }
+    }
 
     const lastActiveMs = authContext.lastActiveAt
       ? Date.parse(authContext.lastActiveAt)

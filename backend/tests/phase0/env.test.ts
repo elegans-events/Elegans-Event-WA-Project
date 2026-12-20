@@ -58,4 +58,25 @@ describe("parseEnv", () => {
       }),
     ).toThrow(/DATABASE_URL/);
   });
+
+  it("fails fast in production when Turnstile, Redis, or disabled OpenAPI docs are missing", () => {
+    expect(() =>
+      parseEnv({
+        ...VALID_ENV,
+        NODE_ENV: "production",
+        ENABLE_OPENAPI_DOCS: "true",
+      }),
+    ).toThrow(/TURNSTILE_SECRET_KEY/);
+
+    const prod = parseEnv({
+      ...VALID_ENV,
+      NODE_ENV: "production",
+      ENABLE_OPENAPI_DOCS: "false",
+      TURNSTILE_SECRET_KEY: "prod-turnstile-secret",
+      UPSTASH_REDIS_REST_URL: "https://redis.upstash.io",
+      UPSTASH_REDIS_REST_TOKEN: "prod-upstash-token",
+    });
+    expect(prod.NODE_ENV).toBe("production");
+    expect(prod.TRUSTED_PROXY_COUNT).toBe(1);
+  });
 });

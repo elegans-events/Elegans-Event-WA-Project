@@ -19,11 +19,13 @@ import { createSupabaseAuthOps } from "../../infrastructure/auth/supabase-auth-o
 import { maskEmail } from "../../infrastructure/observability/logger.js";
 import { InMemoryRateLimiter } from "../../infrastructure/security/rate-limiter.js";
 import { hashInviteToken } from "../../infrastructure/security/tokens.js";
+import { verifyTurnstileToken } from "../../infrastructure/security/turnstile.js";
 import type { AppBindings, AppDependencies } from "../../types.js";
 import { createAuthMiddleware } from "../middleware/auth.middleware.js";
 import {
   createRateLimitMiddleware,
   enforceEmailRateLimit,
+  extractClientIp,
   RATE_LIMIT_POLICIES,
 } from "../middleware/rate-limit.middleware.js";
 import { extractRequestMeta } from "../middleware/request-meta.js";
@@ -264,7 +266,14 @@ export function createAuthRouter(
 
   router.use("/forgot-password", sensitiveLimiter);
   router.openapi(forgotPasswordRoute, async (c) => {
-    const { email } = c.req.valid("json");
+    const { email, turnstileToken } = c.req.valid("json");
+    if (deps.env.TURNSTILE_SECRET_KEY) {
+      await verifyTurnstileToken(
+        deps.env.TURNSTILE_SECRET_KEY,
+        turnstileToken,
+        extractClientIp(c),
+      );
+    }
     await enforceEmailRateLimit(
       rateLimiter,
       RATE_LIMIT_POLICIES.FORGOT_PASSWORD_EMAIL,

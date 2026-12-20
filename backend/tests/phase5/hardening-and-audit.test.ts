@@ -324,12 +324,15 @@ describe("Production Backend Hardening, Audit & Soft-Delete Suite", () => {
     expect(resetCalls).toHaveLength(5);
   });
 
-  it("mounts global GENERAL_API limiter (120 req/min) on /api/* while keeping /health unthrottled and isolating bearer tokens", async () => {
+  it("mounts global GENERAL_API limiter (120 req/min) on /api/* keyed by verified IP while keeping /health unthrottled", async () => {
     const limiter = new InMemoryRateLimiter();
     const deps: AppDependencies = {
       env: makeEnv({
         NODE_ENV: "production",
         ENABLE_OPENAPI_DOCS: "false",
+        TURNSTILE_SECRET_KEY: "turnstile-prod-secret",
+        UPSTASH_REDIS_REST_URL: "https://redis.upstash.io",
+        UPSTASH_REDIS_REST_TOKEN: "upstash-prod-token",
       }),
       logger: createLogger("silent", "production"),
       rateLimiter: limiter,
@@ -352,9 +355,10 @@ describe("Production Backend Hardening, Audit & Soft-Delete Suite", () => {
       expect(res.status).toBe(200);
     }
 
+    // Rotating Bearer token from the same IP cannot bypass the pre-auth IP bucket
     const throttled = await app.request("/api/auth/me", {
       headers: {
-        authorization: "Bearer tok-alpha-12345678",
+        authorization: "Bearer tok-beta-876543210",
         "x-forwarded-for": "203.0.113.5",
       },
     });
@@ -365,14 +369,14 @@ describe("Production Backend Hardening, Audit & Soft-Delete Suite", () => {
       1,
     );
 
-    // Different bearer token on the same IP still has its own clean bucket
-    const otherUser = await app.request("/api/auth/me", {
+    // Different client IP still has its own clean bucket
+    const otherIpUser = await app.request("/api/auth/me", {
       headers: {
         authorization: "Bearer tok-beta-876543210",
-        "x-forwarded-for": "203.0.113.5",
+        "x-forwarded-for": "203.0.113.6",
       },
     });
-    expect(otherUser.status).toBe(200);
+    expect(otherIpUser.status).toBe(200);
 
     // Health check bypasses /api/* throttling
     const health = await app.request("/health", {
@@ -393,7 +397,13 @@ describe("Production Backend Hardening, Audit & Soft-Delete Suite", () => {
   });
 
   it("uses SQL fast path in auth adapter, caches studio_settings in prod, reflects suspension immediately, and invalidates on studio update", async () => {
-    const prodEnv = makeEnv({ NODE_ENV: "production" });
+    const prodEnv = makeEnv({
+      NODE_ENV: "production",
+      ENABLE_OPENAPI_DOCS: "false",
+      TURNSTILE_SECRET_KEY: "turnstile-prod-secret",
+      UPSTASH_REDIS_REST_URL: "https://redis.upstash.io",
+      UPSTASH_REDIS_REST_TOKEN: "upstash-prod-token",
+    });
     let staffStatus: "active" | "suspended" = "active";
     let studioNameInDb = "Élégans Events";
     let staffQueryCount = 0;

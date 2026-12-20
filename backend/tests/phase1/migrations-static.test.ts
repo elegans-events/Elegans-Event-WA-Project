@@ -44,4 +44,25 @@ describe("Phase 1 SQL Migrations Security & Integrity Static Checks", () => {
     expect(m3).toContain("payment:read_summary");
     expect(m3).toContain("ON CONFLICT");
   });
+
+  it("revokes direct PostgREST EXECUTE on SECURITY DEFINER RPCs and locks CRM/Ops table writes in Phase 0", () => {
+    const p0 = readMigration("20261220000200_phase0_lock_rpcs_and_columns.sql");
+    for (const fn of [
+      "generate_prefixed_code",
+      "convert_enquiry_to_booking",
+      "update_booking_status",
+      "assign_staff_to_event",
+      "create_event_with_links",
+      "record_manual_payment",
+    ]) {
+      expect(p0).toContain(`REVOKE ALL ON FUNCTION public.${fn}`);
+      expect(p0).toContain(`GRANT EXECUTE ON FUNCTION public.${fn}`);
+    }
+    expect(p0).toContain("REVOKE INSERT, UPDATE, DELETE ON");
+    expect(p0).toContain("public.bookings");
+    expect(p0).toContain("public.events");
+    expect(p0).toContain("public.clients");
+    expect(p0).toContain("public.enquiries");
+    expect(p0).toContain("public.tasks");
+  });
 });
