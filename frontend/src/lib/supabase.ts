@@ -25,3 +25,9 @@ export function getSupabaseBrowserClient(): SupabaseClient<Database> {
   });
   return browserClient;
 }
+
+export function supabase(): SupabaseClient<Database> {
+  return getSupabaseBrowserClient();
+}
+
+export const LOGIN_PATH = process.env.NEXT_PUBLIC_LOGIN_PATH || "/login";

@@ -5,12 +5,14 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Database } from "@elegans/shared";
 import { getSupabaseBrowserClient } from "@/lib/supabase";
+import { resolveAvatarUrl } from "@/lib/avatars";
+import { Avatar } from "@/components/DashboardUi";
 
 type Space = Database["public"]["Tables"]["spaces"]["Row"];
 type SpaceRequest = Database["public"]["Tables"]["space_booking_requests"]["Row"];
 type RequestWithSpace = SpaceRequest & { spaceName: string };
 
-const cardClass = "rounded-2xl border border-[#4e3b55]/60 bg-[#2a1d32] p-6";
+const cardClass = "rounded-2xl border border-line bg-white p-6 text-ink shadow-card";
 const quietButtonClass = "rounded-full border border-white/15 px-4 py-2 text-xs text-white/80 transition hover:bg-white/10";
 
 function dateKey(date: Date) {
@@ -129,7 +131,14 @@ export default function SpacesPage() {
   const [spaces, setSpaces] = useState<Space[]>([]);
   const [requests, setRequests] = useState<RequestWithSpace[]>([]);
   const [clientName, setClientName] = useState("");
+  const [savedClientName, setSavedClientName] = useState("");
   const [clientEmail, setClientEmail] = useState("");
+  const [clientAvatarPath, setClientAvatarPath] = useState<string | null>(null);
+  const [clientAvatarUrl, setClientAvatarUrl] = useState<string | null>(null);
+  const [avatarError, setAvatarError] = useState("");
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profilePhoto, setProfilePhoto] = useState<File | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -164,7 +173,7 @@ export default function SpacesPage() {
 
     const [{ data: profile, error: profileError }, { data: spaceRows, error: spacesError }] =
       await Promise.all([
-        supabase.from("customer_profiles").select("full_name, email").eq("id", userData.user.id).maybeSingle(),
+        supabase.from("customer_profiles").select("full_name, email, avatar_url").eq("id", userData.user.id).maybeSingle(),
         supabase.from("spaces").select("*").eq("is_active", true).order("name"),
       ]);
     if (profileError) throw profileError;
@@ -174,15 +183,23 @@ export default function SpacesPage() {
       return;
     }
     setClientName(profile.full_name);
+    setSavedClientName(profile.full_name);
     setClientEmail(profile.email);
+    setClientAvatarPath(profile.avatar_url);
+    try {
+      setClientAvatarUrl(await resolveAvatarUrl(profile.avatar_url));
+      setAvatarError("");
+    } catch (cause) {
+      setClientAvatarUrl(null);
+      setAvatarError(cause instanceof Error ? cause.message : "Unable to load your profile photo.");
+    }
     setSpaces(spaceRows ?? []);
     await loadRequests(userData.user.id, spaceRows ?? []);
   }, [loadRequests, router]);
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
-    void loadPortal()
+    void Promise.resolve().then(loadPortal)
       .catch((cause: unknown) => {
         if (active) setError(cause instanceof Error ? cause.message : "Unable to load available spaces.");
       })
@@ -243,68 +260,144 @@ export default function SpacesPage() {
     }
   }
 
-  return (
-    <div className="min-h-screen bg-ink px-5 pb-20 pt-32 text-white sm:px-8">
-      <div className="mx-auto max-w-page">
-        <div className="flex flex-col justify-between gap-5 border-b border-white/10 pb-8 sm:flex-row sm:items-end">
-          <div>
-            <p className="eyebrow">Client portal</p>
-            <h1 className="mt-2 text-3xl sm:text-4xl">Welcome{clientName ? `, ${clientName}` : ""}</h1>
-            <p className="mt-2 text-sm text-white/55">Browse our spaces and send a request for a date that works for you.</p>
-          </div>
-          <div className="flex items-center gap-3">
-            {clientEmail && <span className="hidden text-xs text-white/55 sm:inline">{clientEmail}</span>}
-            <button type="button" onClick={signOut} className={quietButtonClass}>Sign out</button>
-          </div>
-        </div>
+  async function saveProfile(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fullName = clientName.trim();
+    if (!fullName) {
+      setError("Enter your name before saving.");
+      return;
+    }
+    if (profilePhoto && (!["image/jpeg", "image/png", "image/webp"].includes(profilePhoto.type) || profilePhoto.size > 2 * 1024 * 1024)) {
+      setError("Choose a JPEG, PNG, or WebP image up to 2 MB.");
+      return;
+    }
 
-        <section className="mt-10">
+    setProfileSaving(true);
+    setError("");
+    try {
+      const supabase = getSupabaseBrowserClient();
+      const { data: userData, error: userError } = await supabase.auth.getUser();
+      if (userError) throw userError;
+      if (!userData.user) throw new Error("Please sign in again to update your profile.");
+
+      let uploadedPath: string | null = null;
+      if (profilePhoto) {
+        const extension = profilePhoto.type === "image/jpeg" ? "jpg" : profilePhoto.type === "image/png" ? "png" : "webp";
+        uploadedPath = `${userData.user.id}/avatar-${Date.now()}.${extension}`;
+        const { error: uploadError } = await supabase.storage
+          .from("avatars")
+          .upload(uploadedPath, profilePhoto, { contentType: profilePhoto.type, upsert: false });
+        if (uploadError) throw uploadError;
+      }
+
+      const { error: updateError } = await supabase
+        .from("customer_profiles")
+        .update({ full_name: fullName, ...(uploadedPath ? { avatar_url: uploadedPath } : {}) })
+        .eq("id", userData.user.id);
+      if (updateError) {
+        if (uploadedPath) {
+          const { error: cleanupError } = await supabase.storage.from("avatars").remove([uploadedPath]);
+          if (cleanupError) {
+            throw new Error(`${updateError.message}. The uploaded photo also could not be cleaned up: ${cleanupError.message}`);
+          }
+        }
+        throw updateError;
+      }
+
+      setClientName(fullName);
+      setSavedClientName(fullName);
+      if (uploadedPath) {
+        setClientAvatarPath(uploadedPath);
+        setClientAvatarUrl(await resolveAvatarUrl(uploadedPath));
+        setProfilePhoto(null);
+        if (clientAvatarPath && clientAvatarPath !== uploadedPath) {
+          const { error: removeError } = await supabase.storage.from("avatars").remove([clientAvatarPath]);
+          if (removeError) throw new Error(`Profile saved, but the previous photo could not be removed: ${removeError.message}`);
+        }
+      }
+      setProfileOpen(false);
+      setNotice("Your profile has been updated.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to update your profile.");
+    } finally {
+      setProfileSaving(false);
+    }
+  }
+
+  return (
+    <div className="dashboard-shell min-h-screen lg:flex">
+      <aside className="flex w-full shrink-0 flex-col bg-ink px-5 py-6 text-white lg:min-h-screen lg:w-64">
+        <Link href="/" className="text-center text-lg font-medium tracking-wide">Élégans <span className="text-rose">Events</span></Link>
+        <p className="mt-1 text-center text-[10px] uppercase tracking-[0.2em] text-white/40">Client portal</p>
+        <nav aria-label="Client dashboard" className="mt-8 flex flex-wrap gap-2 lg:flex-col">
+          <a href="#portal-dashboard" className="rounded-lg px-4 py-3 text-sm text-white/75 transition hover:bg-white/10 hover:text-white">Dashboard</a>
+          <a href="#available-spaces" className="rounded-lg px-4 py-3 text-sm text-white/75 transition hover:bg-white/10 hover:text-white">Available spaces</a>
+          <a href="#booking-requests" className="rounded-lg px-4 py-3 text-sm text-white/75 transition hover:bg-white/10 hover:text-white">Booking requests</a>
+        </nav>
+        <button type="button" onClick={signOut} className={`${quietButtonClass} mt-8 w-fit lg:mt-auto`}>Sign out</button>
+      </aside>
+      <div className="min-w-0 flex-1">
+        <header className="flex justify-end px-4 pt-5 sm:px-8">
+          <button type="button" onClick={() => { setClientName(savedClientName); setProfilePhoto(null); setError(""); setProfileOpen(true); }} className="flex items-center gap-2 rounded-full border border-line bg-white py-1 pl-1 pr-4 text-left shadow-card">
+            <Avatar name={clientName} src={clientAvatarUrl} size={32} />
+            <span className="leading-tight"><span className="block text-xs font-semibold">{clientName || "Client"}</span><span className="block text-[10px] text-neutral-500">Client account</span></span>
+          </button>
+        </header>
+        {avatarError && <p role="alert" className="px-4 pt-2 text-xs text-red-700 sm:px-8">Profile photo unavailable: {avatarError}</p>}
+        <main className="px-4 pb-12 pt-6 sm:px-8">
+        <div className="mx-auto max-w-7xl">
+          <div id="portal-dashboard" className="mb-8 scroll-mt-24">
+            <p className="eyebrow">Client portal</p>
+            <h1 className="mt-2 text-3xl font-semibold">Welcome{clientName ? `, ${clientName}` : ""}</h1>
+            <p className="mt-2 text-sm text-neutral-500">Browse our spaces and send a request for a date that works for you.</p>
+          </div>
+        <section id="available-spaces" className="mt-8 scroll-mt-24">
           <div className="mb-5 flex items-end justify-between">
             <div>
               <p className="eyebrow">Find your setting</p>
               <h2 className="mt-2 text-2xl">Available spaces</h2>
             </div>
-            <span className="text-xs text-white/45">{spaceCount} available</span>
+            <span className="text-xs text-neutral-500">{spaceCount} available</span>
           </div>
-          {error && <p role="alert" className="mb-5 rounded-xl border border-red-300/20 bg-red-950/30 p-4 text-sm text-red-200">{error}</p>}
-          {notice && <p role="status" className="mb-5 rounded-xl border border-green-300/20 bg-green-950/30 p-4 text-sm text-green-200">{notice}</p>}
+          {error && <p role="alert" className="mb-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</p>}
+          {notice && <p role="status" className="mb-5 rounded-xl border border-green-200 bg-green-50 p-4 text-sm text-green-800">{notice}</p>}
           {loading ? (
-            <p className="py-12 text-center text-sm text-white/55">Loading available spaces…</p>
+            <p className="py-12 text-center text-sm text-neutral-500">Loading available spaces…</p>
           ) : spaces.length === 0 ? (
-            <div className={cardClass}><p className="text-sm text-white/70">There are no spaces available at the moment. Please check back soon.</p></div>
+            <div className={cardClass}><p className="text-sm text-neutral-600">There are no spaces available at the moment. Please check back soon.</p></div>
           ) : (
             <ul className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
               {spaces.map((space) => (
                 <li key={space.id} className={cardClass}>
                   <p className="eyebrow">Élégans venue</p>
                   <h3 className="mt-3 text-xl">{space.name}</h3>
-                  <p className="mt-2 text-sm text-white/65">{money(space.price, space.currency)} <span className="text-white/35">/ event</span></p>
-                  <p className="mt-5 text-xs text-white/45">Available dates</p>
-                  <p className="mt-1 text-sm text-white/80">{formatDate(space.available_from)} – {formatDate(space.available_until)}</p>
+                  <p className="mt-2 text-sm text-neutral-600">{money(space.price, space.currency)} <span className="text-neutral-400">/ event</span></p>
+                  <p className="mt-5 text-xs text-neutral-500">Available dates</p>
+                  <p className="mt-1 text-sm text-neutral-700">{formatDate(space.available_from)} – {formatDate(space.available_until)}</p>
                   {space.unavailable_dates.length > 0 && (
-                    <p className="mt-2 text-xs text-white/40">{space.unavailable_dates.length} unavailable date{space.unavailable_dates.length === 1 ? "" : "s"} excluded</p>
+                    <p className="mt-2 text-xs text-neutral-500">{space.unavailable_dates.length} unavailable date{space.unavailable_dates.length === 1 ? "" : "s"} excluded</p>
                   )}
-                  <button type="button" onClick={() => beginRequest(space)} className="btn btn-rose mt-6 w-full justify-center">Request this space</button>
+                  <button type="button" onClick={() => beginRequest(space)} className="btn btn-primary mt-6 w-full justify-center">Request this space</button>
                 </li>
               ))}
             </ul>
           )}
         </section>
 
-        <section className="mt-16">
+        <section id="booking-requests" className="mt-12 scroll-mt-24">
           <div className="mb-5">
             <p className="eyebrow">Your activity</p>
             <h2 className="mt-2 text-2xl">Booking requests</h2>
           </div>
           {requests.length === 0 ? (
-            <div className={cardClass}><p className="text-sm text-white/65">Your requests will appear here after you choose a space and date.</p></div>
+            <div className={cardClass}><p className="text-sm text-neutral-600">Your requests will appear here after you choose a space and date.</p></div>
           ) : (
             <ul className="space-y-3">
               {requests.map((request) => (
                 <li key={request.id} className={`${cardClass} flex flex-col justify-between gap-3 sm:flex-row sm:items-center`}>
                   <div>
                     <h3 className="font-medium">{request.spaceName}</h3>
-                    <p className="mt-1 text-xs text-white/55">{formatDate(request.requested_date)}</p>
+                    <p className="mt-1 text-xs text-neutral-500">{formatDate(request.requested_date)}</p>
                   </div>
                   <span className="w-fit rounded-full border border-rose/30 px-3 py-1 text-[10px] uppercase tracking-wider text-rose">{request.status.replace("_", " ")}</span>
                 </li>
@@ -313,6 +406,7 @@ export default function SpacesPage() {
           )}
         </section>
       </div>
+      </main>
 
       {selectedSpace && (
         <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/70 p-4" role="presentation" onMouseDown={(event) => {
@@ -343,9 +437,43 @@ export default function SpacesPage() {
           </section>
         </div>
       )}
+      {profileOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/60 p-4">
+          <section role="dialog" aria-modal="true" aria-labelledby="profile-title" className="my-auto w-full max-w-lg rounded-2xl bg-white p-6 text-ink shadow-2xl sm:p-8">
+            <div className="flex items-start justify-between gap-4">
+              <div><p className="eyebrow">Your account</p><h2 id="profile-title" className="mt-2 text-2xl font-semibold">Edit profile</h2></div>
+              <button type="button" onClick={() => { setProfileOpen(false); setProfilePhoto(null); setClientName(savedClientName); }} className="rounded-full px-3 py-1 text-xl text-neutral-500" aria-label="Close profile editor">×</button>
+            </div>
+            <form onSubmit={saveProfile} className="mt-6 space-y-5">
+              <div className="flex items-center gap-4">
+                <Avatar name={clientName} src={clientAvatarUrl} size={64} />
+                <label className="cursor-pointer text-sm font-medium text-rose-deep hover:underline">
+                  Change photo
+                  <input type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={(event) => setProfilePhoto(event.target.files?.[0] ?? null)} />
+                  <span className="mt-1 block text-xs font-normal text-neutral-500">JPEG, PNG or WebP, up to 2 MB</span>
+                </label>
+              </div>
+              <label className="block text-xs font-medium">
+                Name
+                <input autoComplete="name" maxLength={160} required value={clientName} onChange={(event) => setClientName(event.target.value)} className="mt-2 w-full rounded-lg border border-line bg-white px-3 py-2.5 text-sm outline-none focus:border-rose" />
+              </label>
+              <label className="block text-xs font-medium">
+                Email address
+                <input value={clientEmail} readOnly className="mt-2 w-full rounded-lg border border-line bg-sand px-3 py-2.5 text-sm text-neutral-500" />
+              </label>
+              {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+              <div className="flex justify-end gap-3">
+                <button type="button" onClick={() => { setProfileOpen(false); setProfilePhoto(null); setClientName(savedClientName); }} className="btn-ghost">Cancel</button>
+                <button type="submit" disabled={profileSaving} className="btn-primary">{profileSaving ? "Saving…" : "Save profile"}</button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
       {!loading && !clientName && !error && (
         <p className="sr-only"><Link href="/login">Sign in</Link></p>
       )}
+      </div>
     </div>
   );
 }

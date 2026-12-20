@@ -9,9 +9,13 @@
   --color-rose-soft: #edc9c5;
   --color-rose-deep: #b97878;
   --color-cream: #f4efe8;
+  --color-sand: #f3eee7;
+  --color-line: #ebe5dc;
+  --color-ink2: #2a2023;
   --font-sans: var(--font-outfit), sans-serif;
   --font-script: var(--font-great-vibes), cursive;
   --max-width-page: 75rem;
+  --shadow-card: 0 1px 2px rgb(26 18 20 / 4%), 0 4px 14px rgb(26 18 20 / 4%);
 }
 
 @layer base {
@@ -28,6 +32,52 @@
   .card-dark { @apply rounded-2xl border border-plum-line/60 bg-plum; }
   .arch { @apply overflow-hidden rounded-t-full rounded-b-2xl; }
   .section-pad { @apply px-5 py-16 sm:px-8 md:py-24; }
+}
+
+.dashboard-shell {
+  --color-ink: #1a1214;
+  --color-cream: #faf7f2;
+  --color-sand: #f3eee7;
+  --color-line: #ebe5dc;
+  --color-rose: #d49a89;
+  --color-rose-soft: #f8e9e3;
+  --color-rose-deep: #c0826e;
+  --color-ink2: #2a2023;
+  background: #faf7f2;
+  color: #1a1214;
+}
+
+@layer components {
+  .dashboard-shell .card {
+    @apply rounded-2xl border border-line bg-white shadow-card;
+  }
+  .dashboard-shell .input {
+    @apply w-full rounded-lg border border-line bg-sand/60 px-3 py-2 text-sm outline-none placeholder:text-neutral-400 focus:border-rose focus:bg-white focus:ring-2 focus:ring-rose/20 disabled:opacity-60;
+  }
+  .dashboard-shell .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-full px-4 py-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-60;
+  }
+  .dashboard-shell .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-full bg-rose px-4 py-2 text-sm font-medium text-white transition hover:bg-rose-deep disabled:cursor-not-allowed disabled:opacity-60;
+  }
+  .dashboard-shell .btn-dark {
+    @apply inline-flex items-center justify-center gap-2 rounded-full bg-ink px-4 py-2 text-sm font-medium text-white transition hover:bg-ink2 disabled:cursor-not-allowed disabled:opacity-60;
+  }
+  .dashboard-shell .btn-ghost {
+    @apply inline-flex items-center justify-center gap-2 rounded-full border border-line bg-white px-4 py-2 text-sm font-medium text-ink transition hover:bg-sand disabled:cursor-not-allowed disabled:opacity-60;
+  }
+  .dashboard-shell .btn-danger {
+    @apply inline-flex items-center justify-center gap-2 rounded-full border border-red-200 bg-red-50 px-4 py-2 text-sm font-medium text-red-700 transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-60;
+  }
+  .dashboard-shell .th {
+    @apply px-4 py-3 text-left text-[11px] font-medium uppercase tracking-wide text-neutral-500;
+  }
+  .dashboard-shell .td {
+    @apply px-4 py-3 align-middle text-sm;
+  }
+  .dashboard-shell .label {
+    @apply mb-1 block text-xs font-medium text-ink;
+  }
 }
 
 @media (prefers-reduced-motion: no-preference) {

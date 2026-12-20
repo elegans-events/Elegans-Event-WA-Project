@@ -82,7 +82,7 @@ export default function AuthForm({ mode }: { mode: AuthMode }) {
         if (authError) throw authError;
         const { data: staff, error: staffError } = await supabase
           .from("staff_profiles")
-          .select("id, status")
+          .select("id, status, role_tier")
           .eq("id", data.user.id)
           .maybeSingle();
         if (staffError) throw staffError;
@@ -90,7 +90,9 @@ export default function AuthForm({ mode }: { mode: AuthMode }) {
           await supabase.auth.signOut();
           throw new Error("This staff account is inactive. Please contact an administrator.");
         }
-        router.push(staff ? "/workspace/spaces" : "/spaces");
+        router.push(
+          staff ? (staff.role_tier === "admin" ? "/admin" : "/staff") : "/spaces",
+        );
         router.refresh();
         return;
       } else if (mode === "forgot") {
