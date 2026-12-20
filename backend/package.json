@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "openapi:generate": "tsx src/scripts/generate-openapi.ts",
     "openapi:check": "tsx src/scripts/generate-openapi.ts --check",
+    "benchmark:queries": "tsx src/scripts/benchmark-queries.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "sentry:sourcemaps": "sentry sourcemap inject dist && sentry sourcemap upload dist"

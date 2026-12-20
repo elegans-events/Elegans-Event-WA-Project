@@ -8,27 +8,27 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../../src/app.js";
 import { parseEnv } from "../../src/env.js";
-import { createErrorHandler } from "../../src/lib/errors.js";
-import { projectFinancialView } from "../../src/lib/financial-visibility.js";
-import { createLogger } from "../../src/lib/logger.js";
-import { InMemoryRateLimiter } from "../../src/lib/rate-limit.js";
-import type { EmailSender } from "../../src/lib/resend.js";
-import type { TypedSupabaseClient } from "../../src/lib/supabase.js";
+import type { EmailSender } from "../../src/application/ports/email.port.js";
 import {
   type BookingsService,
-  createBookingsRouter,
   createSupabaseBookingsService,
-} from "../../src/routes/bookings.js";
+} from "../../src/application/services/crm/bookings.service.js";
+import { type EnquiriesService } from "../../src/application/services/crm/enquiries.service.js";
 import {
-  createEnquiriesRouter,
-  type EnquiriesService,
-} from "../../src/routes/enquiries.js";
+  createSupabasePublicAndGalleryService,
+  type PublicAndGalleryService,
+} from "../../src/application/services/platform/public.service.js";
+import { projectFinancialView } from "../../src/domain/financial/visibility.js";
+import { createErrorHandler } from "../../src/http/middleware/error-handler.js";
+import { createBookingsRouter } from "../../src/http/routes/bookings.routes.js";
+import { createEnquiriesRouter } from "../../src/http/routes/enquiries.routes.js";
 import {
   createGalleryRouter,
   createPublicRouter,
-  createSupabasePublicAndGalleryService,
-  type PublicAndGalleryService,
-} from "../../src/routes/public.js";
+} from "../../src/http/routes/public.routes.js";
+import type { TypedSupabaseClient } from "../../src/infrastructure/db/supabase.js";
+import { createLogger } from "../../src/infrastructure/observability/logger.js";
+import { InMemoryRateLimiter } from "../../src/infrastructure/security/rate-limiter.js";
 import type { AppBindings, AuthContext, AuthServiceAdapter } from "../../src/types.js";
 
 const TEST_ENV = parseEnv({

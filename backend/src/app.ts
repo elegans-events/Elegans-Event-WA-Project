@@ -1,41 +1,44 @@
 import { ERROR_CODES } from "@elegans/shared";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { cors } from "hono/cors";
+import { createBodyLimitMiddleware } from "./http/middleware/body-limit.js";
 import {
   buildErrorEnvelope,
   createErrorHandler,
   zodToFieldErrors,
-} from "./lib/errors.js";
+} from "./http/middleware/error-handler.js";
+import { createRequestIdMiddleware } from "./http/middleware/request-id.js";
+import { createSecurityHeadersMiddleware } from "./http/middleware/security-headers.js";
 import {
-  createRateLimiterFromEnv,
   createRateLimitMiddleware,
   RATE_LIMIT_POLICIES,
-} from "./lib/rate-limit.js";
-import { createAdminSupabaseClient } from "./lib/supabase.js";
-import { createBodyLimitMiddleware } from "./middleware/body-limit.js";
+} from "./http/middleware/rate-limit.middleware.js";
+import { createAuditLogsRouter } from "./http/routes/audit-logs.routes.js";
+import { createAuthRouter } from "./http/routes/auth.routes.js";
+import { createBookingsRouter } from "./http/routes/bookings.routes.js";
+import { createCalendarRouter } from "./http/routes/calendar.routes.js";
+import { createClientsRouter } from "./http/routes/clients.routes.js";
+import { createDashboardRouter } from "./http/routes/dashboard.routes.js";
+import { createEnquiriesRouter } from "./http/routes/enquiries.routes.js";
+import { createEventsRouter } from "./http/routes/events.routes.js";
+import { createExportsRouter } from "./http/routes/exports.routes.js";
+import { createHealthRouter } from "./http/routes/health.routes.js";
+import { createNotificationsRouter } from "./http/routes/notifications.routes.js";
+import { createPaymentsRouter } from "./http/routes/payments.routes.js";
+import {
+  createGalleryRouter,
+  createPublicRouter,
+} from "./http/routes/public.routes.js";
+import { createSettingsRouter } from "./http/routes/settings.routes.js";
+import { createStaffRouter } from "./http/routes/staff.routes.js";
+import { createTasksRouter } from "./http/routes/tasks.routes.js";
+import { createVendorsRouter } from "./http/routes/vendors.routes.js";
+import { createAdminSupabaseClient } from "./infrastructure/db/supabase.js";
 import {
   InMemoryIdempotencyStore,
   SupabaseIdempotencyStore,
-} from "./middleware/idempotency.js";
-import { createRequestIdMiddleware } from "./middleware/request-id.js";
-import { createSecurityHeadersMiddleware } from "./middleware/security-headers.js";
-import { createAuditLogsRouter } from "./routes/audit-logs.js";
-import { createAuthRouter } from "./routes/auth.js";
-import { createBookingsRouter } from "./routes/bookings.js";
-import { createCalendarRouter } from "./routes/calendar.js";
-import { createClientsRouter } from "./routes/clients.js";
-import { createDashboardRouter } from "./routes/dashboard.js";
-import { createEnquiriesRouter } from "./routes/enquiries.js";
-import { createEventsRouter } from "./routes/events.js";
-import { createExportsRouter } from "./routes/exports.js";
-import { createHealthRouter } from "./routes/health.js";
-import { createNotificationsRouter } from "./routes/notifications.js";
-import { createPaymentsRouter } from "./routes/payments.js";
-import { createGalleryRouter, createPublicRouter } from "./routes/public.js";
-import { createSettingsRouter } from "./routes/settings.js";
-import { createStaffRouter } from "./routes/staff.js";
-import { createTasksRouter } from "./routes/tasks.js";
-import { createVendorsRouter } from "./routes/vendors.js";
+} from "./infrastructure/security/idempotency-store.js";
+import { createRateLimiterFromEnv } from "./infrastructure/security/rate-limiter.js";
 import type { AppBindings, AppDependencies } from "./types.js";
 
 export function createApp(deps: AppDependencies): OpenAPIHono<AppBindings> {

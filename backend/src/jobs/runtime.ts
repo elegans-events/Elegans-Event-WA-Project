@@ -1,13 +1,12 @@
-import { getEnv } from "../env.js";
-import { createLogger } from "../lib/logger.js";
-import { createResendEmailSender } from "../lib/resend.js";
+import type { Logger } from "pino";
+import type { EmailSender } from "../application/ports/email.port.js";
+import { getEnv, type AppEnv } from "../env.js";
 import {
   createAdminSupabaseClient,
   type TypedSupabaseClient,
-} from "../lib/supabase.js";
-import type { EmailSender } from "../lib/resend.js";
-import type { AppEnv } from "../env.js";
-import type { Logger } from "pino";
+} from "../infrastructure/db/supabase.js";
+import { createResendEmailSender } from "../infrastructure/email/resend.sender.js";
+import { createLogger } from "../infrastructure/observability/logger.js";
 
 export interface JobRuntimeDependencies {
   env: AppEnv;

@@ -4,6 +4,8 @@ import {
   type JobRuntimeDependencies,
 } from "./runtime.js";
 
+const SHIFT_REMINDER_BATCH_CONCURRENCY = 10;
+
 export async function runUpcomingShiftReminders(
   deps: Pick<
     JobRuntimeDependencies,
@@ -61,56 +63,86 @@ export async function runUpcomingShiftReminders(
   const staffMap = new Map((staffProfiles ?? []).map((s) => [s.id, s]));
 
   let claimedAndSent = 0;
+  const eligibleAssignments = rows
+    .map((assignment) => ({
+      assignment,
+      ev: eventMap.get(assignment.event_id),
+      staff: staffMap.get(assignment.staff_id),
+    }))
+    .filter(
+      (
+        entry,
+      ): entry is {
+        assignment: (typeof rows)[number];
+        ev: NonNullable<ReturnType<typeof eventMap.get>>;
+        staff: NonNullable<ReturnType<typeof staffMap.get>>;
+      } => Boolean(entry.ev && entry.ev.status !== "cancelled" && entry.staff),
+    );
 
-  for (const assignment of rows) {
-    const ev = eventMap.get(assignment.event_id);
-    const staff = staffMap.get(assignment.staff_id);
-    if (!ev || ev.status === "cancelled" || !staff) continue;
+  for (
+    let i = 0;
+    i < eligibleAssignments.length;
+    i += SHIFT_REMINDER_BATCH_CONCURRENCY
+  ) {
+    const batch = eligibleAssignments.slice(
+      i,
+      i + SHIFT_REMINDER_BATCH_CONCURRENCY,
+    );
+    const results = await Promise.allSettled(
+      batch.map(async ({ assignment, ev, staff }) => {
+        // Atomic idempotency claim prevents duplicate reminder emails under concurrent sweeps.
+        const { data: claimed } = await adminSupabase
+          .from("staff_assignments")
+          .update({ reminder_24h_sent_at: now.toISOString() })
+          .eq("id", assignment.id)
+          .is("reminder_24h_sent_at", null)
+          .select("id")
+          .maybeSingle();
 
-    // Atomic idempotency claim prevents duplicate reminder emails under concurrent sweeps.
-    const { data: claimed } = await adminSupabase
-      .from("staff_assignments")
-      .update({ reminder_24h_sent_at: now.toISOString() })
-      .eq("id", assignment.id)
-      .is("reminder_24h_sent_at", null)
-      .select("id")
-      .maybeSingle();
+        if (!claimed) return false;
 
-    if (!claimed) continue;
+        await emailSender.sendShiftReminderEmail?.({
+          to: staff.email,
+          staffName: staff.full_name,
+          studioName,
+          eventCode: ev.event_code,
+          eventTitle: ev.title,
+          venue: ev.venue,
+          assignmentRole: assignment.assignment_role,
+          shiftStartIso: assignment.shift_start,
+          shiftEndIso: assignment.shift_end,
+          teardownTimeIso: ev.teardown_time,
+          portalUrl: `${primaryOrigin.replace(/\/+$/, "")}/events/${ev.id}`,
+        });
 
-    try {
-      await emailSender.sendShiftReminderEmail?.({
-        to: staff.email,
-        staffName: staff.full_name,
-        studioName,
-        eventCode: ev.event_code,
-        eventTitle: ev.title,
-        venue: ev.venue,
-        assignmentRole: assignment.assignment_role,
-        shiftStartIso: assignment.shift_start,
-        shiftEndIso: assignment.shift_end,
-        teardownTimeIso: ev.teardown_time,
-        portalUrl: `${primaryOrigin.replace(/\/+$/, "")}/events/${ev.id}`,
-      });
+        await adminSupabase.from("notifications").insert({
+          recipient_id: staff.id,
+          actor_id: null,
+          category: "event_updated",
+          title: `24h Shift Reminder: ${ev.event_code}`,
+          body: `Shift for "${ev.title}" at ${ev.venue} begins within 24 hours (${assignment.assignment_role}).`,
+          target_type: "event",
+          target_id: ev.id,
+          target_code: ev.event_code,
+        });
 
-      await adminSupabase.from("notifications").insert({
-        recipient_id: staff.id,
-        actor_id: null,
-        category: "event_updated",
-        title: `24h Shift Reminder: ${ev.event_code}`,
-        body: `Shift for "${ev.title}" at ${ev.venue} begins within 24 hours (${assignment.assignment_role}).`,
-        target_type: "event",
-        target_id: ev.id,
-        target_code: ev.event_code,
-      });
+        return true;
+      }),
+    );
 
-      claimedAndSent += 1;
-    } catch (err) {
-      logger.error(
-        { err, assignmentId: assignment.id },
-        "Failed dispatching 24h shift reminder email",
-      );
-    }
+    results.forEach((result, idx) => {
+      if (result.status === "fulfilled") {
+        if (result.value) {
+          claimedAndSent += 1;
+        }
+      } else {
+        const assignmentId = batch[idx]?.assignment.id;
+        logger.error(
+          { err: result.reason, assignmentId },
+          "Failed dispatching 24h shift reminder email",
+        );
+      }
+    });
   }
 
   return {

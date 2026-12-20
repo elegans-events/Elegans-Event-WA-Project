@@ -9,33 +9,30 @@ import type { Logger } from "pino";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../../src/app.js";
 import { parseEnv } from "../../src/env.js";
-import type { DbConnection } from "../../src/lib/db.js";
-import { AppError, createErrorHandler } from "../../src/lib/errors.js";
-import { createLogger, getLoggerRedactPaths } from "../../src/lib/logger.js";
+import { AppError } from "../../src/application/common/errors.js";
+import type { AuthOpsAdapter } from "../../src/application/ports/auth.port.js";
+import { createSupabasePaymentsService } from "../../src/application/services/finance/payments.service.js";
+import { createSupabaseNotificationsService } from "../../src/application/services/platform/notifications.service.js";
+import { type PublicAndGalleryService } from "../../src/application/services/platform/public.service.js";
+import { createSupabaseSettingsService } from "../../src/application/services/staff/settings.service.js";
+import { createErrorHandler } from "../../src/http/middleware/error-handler.js";
+import { RATE_LIMIT_POLICIES } from "../../src/http/middleware/rate-limit.middleware.js";
+import { createAuditLogsRouter } from "../../src/http/routes/audit-logs.routes.js";
+import { createAuthRouter } from "../../src/http/routes/auth.routes.js";
+import { createEnquiriesRouter } from "../../src/http/routes/enquiries.routes.js";
+import { createEventsRouter } from "../../src/http/routes/events.routes.js";
+import { createPublicRouter } from "../../src/http/routes/public.routes.js";
+import { createTasksRouter } from "../../src/http/routes/tasks.routes.js";
+import { createSupabaseAuthAdapter } from "../../src/infrastructure/auth/supabase-auth.adapter.js";
+import type { DbConnection } from "../../src/infrastructure/db/pool.js";
+import { invalidateStudioSettingsCache } from "../../src/infrastructure/db/studio-cache.js";
+import type { TypedSupabaseClient } from "../../src/infrastructure/db/supabase.js";
+import { createLogger, getLoggerRedactPaths } from "../../src/infrastructure/observability/logger.js";
 import {
   createRateLimiterFromEnv,
   InMemoryRateLimiter,
-  RATE_LIMIT_POLICIES,
   UpstashRedisRateLimiter,
-} from "../../src/lib/rate-limit.js";
-import { invalidateStudioSettingsCache } from "../../src/lib/studio-cache.js";
-import type { TypedSupabaseClient } from "../../src/lib/supabase.js";
-import { createSupabaseAuthAdapter } from "../../src/middleware/auth.js";
-import { createAuditLogsRouter } from "../../src/routes/audit-logs.js";
-import {
-  createAuthRouter,
-  type AuthOpsAdapter,
-} from "../../src/routes/auth.js";
-import { createEnquiriesRouter } from "../../src/routes/enquiries.js";
-import { createEventsRouter } from "../../src/routes/events.js";
-import { createSupabaseNotificationsService } from "../../src/routes/notifications.js";
-import { createSupabasePaymentsService } from "../../src/routes/payments.js";
-import {
-  createPublicRouter,
-  type PublicAndGalleryService,
-} from "../../src/routes/public.js";
-import { createSupabaseSettingsService } from "../../src/routes/settings.js";
-import { createTasksRouter } from "../../src/routes/tasks.js";
+} from "../../src/infrastructure/security/rate-limiter.js";
 import type {
   AppBindings,
   AppDependencies,

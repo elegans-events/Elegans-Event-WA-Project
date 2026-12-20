@@ -6,15 +6,17 @@ import {
 import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../../src/app.js";
 import { parseEnv } from "../../src/env.js";
-import { AppError, translateDatabaseError } from "../../src/lib/errors.js";
-import { createLogger } from "../../src/lib/logger.js";
-import type { TypedSupabaseClient } from "../../src/lib/supabase.js";
+import { AppError } from "../../src/application/common/errors.js";
 import {
-  createEventsRouter,
   createSupabaseEventsService,
   type EventsService,
-} from "../../src/routes/events.js";
-import { createTasksRouter, type TasksService } from "../../src/routes/tasks.js";
+} from "../../src/application/services/operations/events.service.js";
+import { type TasksService } from "../../src/application/services/operations/tasks.service.js";
+import { createEventsRouter } from "../../src/http/routes/events.routes.js";
+import { createTasksRouter } from "../../src/http/routes/tasks.routes.js";
+import { translateDatabaseError } from "../../src/infrastructure/db/errors.js";
+import type { TypedSupabaseClient } from "../../src/infrastructure/db/supabase.js";
+import { createLogger } from "../../src/infrastructure/observability/logger.js";
 import type { AuthContext, AuthServiceAdapter } from "../../src/types.js";
 
 const TEST_ENV = parseEnv({

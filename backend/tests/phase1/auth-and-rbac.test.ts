@@ -8,20 +8,20 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { describe, expect, it } from "vitest";
 import { createApp } from "../../src/app.js";
 import { parseEnv } from "../../src/env.js";
-import { createLogger } from "../../src/lib/logger.js";
-import { InMemoryRateLimiter } from "../../src/lib/rate-limit.js";
-import { hashInviteToken } from "../../src/lib/tokens.js";
-import { createAuthMiddleware } from "../../src/middleware/auth.js";
+import type {
+  AuthOpsAdapter,
+  InviteRecord,
+} from "../../src/application/ports/auth.port.js";
+import { createAuthMiddleware } from "../../src/http/middleware/auth.middleware.js";
 import {
   createIdempotencyMiddleware,
-  InMemoryIdempotencyStore,
-} from "../../src/middleware/idempotency.js";
-import { requireAdmin, requirePermission } from "../../src/middleware/rbac.js";
-import {
-  createAuthRouter,
-  type AuthOpsAdapter,
-  type InviteRecord,
-} from "../../src/routes/auth.js";
+} from "../../src/http/middleware/idempotency.middleware.js";
+import { requireAdmin, requirePermission } from "../../src/http/middleware/rbac.middleware.js";
+import { createAuthRouter } from "../../src/http/routes/auth.routes.js";
+import { createLogger } from "../../src/infrastructure/observability/logger.js";
+import { InMemoryIdempotencyStore } from "../../src/infrastructure/security/idempotency-store.js";
+import { InMemoryRateLimiter } from "../../src/infrastructure/security/rate-limiter.js";
+import { hashInviteToken } from "../../src/infrastructure/security/tokens.js";
 import type {
   AppBindings,
   AuthContext,

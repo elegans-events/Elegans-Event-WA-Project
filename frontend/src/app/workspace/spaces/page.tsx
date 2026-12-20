@@ -12,8 +12,21 @@ export default function LegacySpacesRoute() {
     let active = true;
     async function redirectToDashboard() {
       const supabase = getSupabaseBrowserClient();
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError) throw sessionError;
+      if (!sessionData.session) {
+        router.replace("/login");
+        return;
+      }
+
       const { data: userData, error: userError } = await supabase.auth.getUser();
-      if (userError) throw userError;
+      if (userError) {
+        if (userError.name === "AuthSessionMissingError") {
+          router.replace("/login");
+          return;
+        }
+        throw userError;
+      }
       if (!userData.user) {
         router.replace("/login");
         return;
