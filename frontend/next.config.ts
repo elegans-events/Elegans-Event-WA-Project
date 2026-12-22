@@ -14,6 +14,13 @@ const nextConfig: NextConfig = {
         search: "?v=20261216-hires",
       },
     ],
+    remotePatterns: [
+      {
+        protocol: "https",
+        hostname: "*.supabase.co",
+        pathname: "/storage/v1/object/public/**",
+      },
+    ],
   },
   turbopack: {
     rules: {

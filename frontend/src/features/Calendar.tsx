@@ -6,14 +6,45 @@ import { useApi } from "@/lib/hooks";
 import { Badge, Card, CardHeader, PageHeader, Pills, State, Empty } from "@/components/DashboardUi";
 import { cx, fmtDate, fmtTime } from "@/lib/utils";
 
+interface CalendarEvent {
+  id: string;
+  title: string;
+  localDate: string;
+  startTime: string;
+  venue: string;
+  status: string;
+}
+
+interface CalendarTask {
+  id: string;
+  title: string;
+  localDate: string;
+  dueAt: string;
+  priority: string;
+  status: string;
+  isOverdue: boolean;
+  assignedToName: string;
+}
+
+interface CalendarResponse {
+  summary?: { eventsCount: number; tasksCount: number };
+  events: CalendarEvent[];
+  tasks: CalendarTask[];
+}
+
+type CalendarItem =
+  | (CalendarEvent & { kind: "event"; at: string })
+  | (CalendarTask & { kind: "task"; at: string });
+
 const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const addDays = (d: Date, n: number) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 const startOfWeek = (d: Date) => addDays(d, -((d.getDay() + 6) % 7));
+
 export default function CalendarPage({ base }: { base: "admin" | "staff" }) {
   const [view, setView] = useState<"month" | "week" | "day">("week");
   const [anchor, setAnchor] = useState(new Date());
-  const { data, loading, error, reload } = useApi<any>("/calendar", { view, date: ymd(anchor), include: "all" });
-  const events: any[] = data?.events || []; const tasks: any[] = data?.tasks || [];
+  const { data, loading, error, reload } = useApi<CalendarResponse>("/calendar", { view, date: ymd(anchor), include: "all" });
+  const events = data?.events || []; const tasks = data?.tasks || [];
   const step = (dir: number) => setAnchor(view === "month" ? new Date(anchor.getFullYear(), anchor.getMonth() + dir, 1) : addDays(anchor, dir * (view === "week" ? 7 : 1)));
   const days = useMemo(() => {
     if (view === "day") return [anchor];
@@ -22,8 +53,14 @@ export default function CalendarPage({ base }: { base: "admin" | "staff" }) {
     return Array.from({ length: 42 }, (_, i) => addDays(s, i));
   }, [view, anchor]);
   const title = view === "month" ? anchor.toLocaleDateString("en-GB", { month: "long", year: "numeric" }) : view === "day" ? fmtDate(ymd(anchor), { weekday: "long", day: "numeric", month: "long", year: "numeric" }) : `${fmtDate(ymd(days[0]), { day: "numeric", month: "short" })} – ${fmtDate(ymd(days[6]))}`;
-  const itemsFor = (d: Date) => { const k = ymd(d); return [...events.filter((e) => e.localDate === k).map((e) => ({ ...e, kind: "event", at: e.startTime })), ...tasks.filter((t) => t.localDate === k).map((t) => ({ ...t, kind: "task", at: t.dueAt }))].sort((a, b) => +new Date(a.at) - +new Date(b.at)); };
-  const chip = (it: any) => (<Link key={it.kind + it.id} href={`/${base}/${it.kind === "event" ? "events" : "tasks"}/${it.id}`}
+  const itemsFor = (d: Date): CalendarItem[] => {
+    const k = ymd(d);
+    return [
+      ...events.filter((e) => e.localDate === k).map((e) => ({ ...e, kind: "event" as const, at: e.startTime })),
+      ...tasks.filter((t) => t.localDate === k).map((t) => ({ ...t, kind: "task" as const, at: t.dueAt })),
+    ].sort((a, b) => +new Date(a.at) - +new Date(b.at));
+  };
+  const chip = (it: CalendarItem) => (<Link key={it.kind + it.id} href={`/${base}/${it.kind === "event" ? "events" : "tasks"}/${it.id}`}
     className={cx("block rounded-lg border p-2 text-[11px] leading-snug", it.kind === "event" ? "border-rose/30 bg-rose-soft text-ink" : it.isOverdue ? "border-red-200 bg-red-50" : "border-amber-200 bg-amber-50")}>
     <span className="block font-semibold">{it.title}</span><span className="text-neutral-600">{it.kind === "event" ? `${fmtTime(it.startTime)} · ${it.venue}` : `Due ${fmtTime(it.dueAt)}${base === "admin" ? " · " + it.assignedToName : ""}`}</span></Link>);
   return (<>
@@ -32,7 +69,7 @@ export default function CalendarPage({ base }: { base: "admin" | "staff" }) {
       <div><p className="font-semibold">{title}</p><p className="text-xs text-neutral-500">{data?.summary ? `${data.summary.eventsCount} events · ${data.summary.tasksCount} tasks in view` : "Scheduled events & operational tasks"}</p></div>
       <div className="flex items-center gap-2"><button className="btn-ghost" onClick={() => setAnchor(new Date())}>Today</button>
         <button className="btn-ghost !p-2" onClick={() => step(-1)}><ChevronLeft size={15} /></button><button className="btn-ghost !p-2" onClick={() => step(1)}><ChevronRight size={15} /></button>
-        <Pills value={view} onChange={(v: string) => setView(v as any)} options={[{ v: "month", l: "Month" }, { v: "week", l: "Week" }, { v: "day", l: "Day" }]} /></div></Card>
+        <Pills value={view} onChange={(v) => setView(v as "month" | "week" | "day")} options={[{ v: "month", l: "Month" }, { v: "week", l: "Week" }, { v: "day", l: "Day" }]} /></div></Card>
     <State loading={loading && !data} error={error} reload={reload}>
       <Card className="overflow-x-auto">
         {view === "day" ? <div className="p-5">{itemsFor(anchor).length === 0 ? <Empty title="Nothing scheduled" sub="No events or tasks fall on this day." /> :

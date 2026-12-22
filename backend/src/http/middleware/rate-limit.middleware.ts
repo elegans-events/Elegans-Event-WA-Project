@@ -1,18 +1,40 @@
 import { ERROR_CODES } from "@elegans/shared";
 import type { Context, MiddlewareHandler } from "hono";
-import { createHash } from "node:crypto";
 import { AppError } from "../../application/common/errors.js";
 import type {
   RateLimiterStore,
   RateLimitResult,
 } from "../../application/ports/rate-limit.port.js";
+import { getEnv } from "../../env.js";
 import type { AppBindings } from "../../types.js";
 
-export function extractClientIp(c: Context<AppBindings>): string {
-  const forwarded = c.req.header("x-forwarded-for");
-  if (forwarded) {
-    const first = forwarded.split(",")[0]?.trim();
-    if (first) return first;
+function resolveTrustedProxyCount(explicit?: number): number {
+  if (typeof explicit === "number") return explicit;
+  try {
+    return getEnv().TRUSTED_PROXY_COUNT;
+  } catch {
+    return 1;
+  }
+}
+
+export function extractClientIp(
+  c: Context<AppBindings>,
+  trustedProxyCount?: number,
+): string {
+  const hops = resolveTrustedProxyCount(trustedProxyCount);
+  if (hops > 0) {
+    const forwarded = c.req.header("x-forwarded-for");
+    if (forwarded) {
+      const parts = forwarded
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (parts.length > 0) {
+        const idx = Math.max(0, parts.length - hops);
+        const selected = parts[idx];
+        if (selected) return selected;
+      }
+    }
   }
   const realIp = c.req.header("x-real-ip")?.trim();
   if (realIp) return realIp;
@@ -56,18 +78,15 @@ export const RATE_LIMIT_POLICIES = {
     name: "general_api",
     limit: 120,
     windowMs: 60 * 1000,
+    keyGenerator: (c: Context<AppBindings>) => `ip:${extractClientIp(c)}`,
+  },
+  GENERAL_API_USER: {
+    name: "general_api_user",
+    limit: 120,
+    windowMs: 60 * 1000,
     keyGenerator: (c: Context<AppBindings>) => {
       const userId = c.get("userId");
-      if (userId) return `user:${userId}`;
-      const auth = c.req.header("authorization");
-      if (auth?.startsWith("Bearer ") && auth.length > 16) {
-        const fp = createHash("sha256")
-          .update(auth.slice(7))
-          .digest("hex")
-          .slice(0, 16);
-        return `tok:${fp}`;
-      }
-      return `ip:${extractClientIp(c)}`;
+      return userId ? `user:${userId}` : `ip:${extractClientIp(c)}`;
     },
   },
 } as const;

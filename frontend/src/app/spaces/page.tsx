@@ -142,7 +142,11 @@ export default function SpacesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [selectedSpace, setSelectedSpace] = useState<Space | null>(null);
+  const [selectedSpaceId, setSelectedSpaceId] = useState<string | null>(null);
+  const selectedSpace = useMemo(
+    () => spaces.find((space) => space.id === selectedSpaceId) ?? null,
+    [spaces, selectedSpaceId],
+  );
   const [selectedDate, setSelectedDate] = useState("");
   const [eventNotes, setEventNotes] = useState("");
   const [sending, setSending] = useState(false);
@@ -196,6 +200,18 @@ export default function SpacesPage() {
       if (profileError) throw profileError;
       if (spacesError) throw spacesError;
       if (!profile) {
+        const { data: staff } = await supabase
+          .from("staff_profiles")
+          .select("role_tier, status")
+          .eq("id", userData.user.id)
+          .maybeSingle();
+        if (staff && staff.status === "active") {
+          return {
+            redirect: (staff.role_tier === "admin" ? "/admin/spaces" : "/staff/spaces") as
+              | "/admin/spaces"
+              | "/staff/spaces",
+          };
+        }
         return { missingProfile: true as const };
       }
       const nextSpaces = spaceRows ?? [];
@@ -268,13 +284,7 @@ export default function SpacesPage() {
     setNotice("");
     setSelectedDate("");
     setEventNotes("");
-    if (publicMode) {
-      window.localStorage.setItem("elegans-selected-space", space.id);
-      window.localStorage.setItem("elegans-selected-space-name", space.name);
-      router.push("/signup");
-      return;
-    }
-    setSelectedSpace(space);
+    setSelectedSpaceId(space.id);
   }
 
   async function submitRequest(event: React.FormEvent<HTMLFormElement>) {
@@ -299,9 +309,7 @@ export default function SpacesPage() {
       if (insertError) throw insertError;
       const nextRequests = await loadRequests(userData.user.id, spaces);
       setRequests(nextRequests);
-      setSelectedSpace(null);
-      window.localStorage.removeItem("elegans-selected-space");
-      window.localStorage.removeItem("elegans-selected-space-name");
+      setSelectedSpaceId(null);
       setNotice("Your request has been sent to our team. We’ll be in touch to confirm the space.");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to send your request.");
@@ -460,7 +468,7 @@ export default function SpacesPage() {
 
       {selectedSpace && (
         <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/70 p-4" role="presentation" onMouseDown={(event) => {
-          if (event.target === event.currentTarget) setSelectedSpace(null);
+          if (event.target === event.currentTarget) setSelectedSpaceId(null);
         }}>
           <section role="dialog" aria-modal="true" aria-labelledby="request-title" className="my-auto w-full max-w-lg rounded-2xl bg-[#faf7f2] p-6 text-[#251e1d] shadow-2xl sm:p-8">
             <div className="flex items-start justify-between gap-4">
@@ -469,7 +477,7 @@ export default function SpacesPage() {
                 <h2 id="request-title" className="mt-2 text-2xl">{selectedSpace.name}</h2>
                 <p className="mt-1 text-sm text-[#827a74]">{money(selectedSpace.price, selectedSpace.currency)} per event</p>
               </div>
-              <button type="button" onClick={() => setSelectedSpace(null)} className="rounded-full px-3 py-1 text-xl text-[#827a74]" aria-label="Close request form">×</button>
+              <button type="button" onClick={() => setSelectedSpaceId(null)} className="rounded-full px-3 py-1 text-xl text-[#827a74]" aria-label="Close request form">×</button>
             </div>
             <form onSubmit={submitRequest} className="mt-5">
               <label className="text-xs font-medium">Select an available future date</label>

@@ -3,6 +3,7 @@ import Link from "next/link";
 import PageHero from "@/components/PageHero";
 import CtaPanel from "@/components/CtaPanel";
 import Img from "@/components/Img";
+import { ServicesShowcaseGrid } from "@/components/PublicGallerySections";
 import { Accent } from "@/components/Ui";
 
 export const metadata: Metadata = { title: "Services" };
@@ -18,8 +19,6 @@ const details = [
   { title: "Venues & Vendors", text: "Curated access to prestigious world-class estates, private châteaux, Michelin-starred caterers, and rare entertainment talent overseen seamlessly." },
   { title: "Event Coordination", text: "Masterful behind-the-scenes orchestration on the day of your event, ensuring precision timelines so you can stay fully present with your guests." },
 ];
-
-const work = ["work-1", "work-2", "work-3", "work-4", "work-5", "work-6"];
 
 const pill = "rounded-full border border-ink/15 px-3 py-1 text-[10px] text-ink/60";
 
@@ -104,11 +103,7 @@ export default function ServicesPage() {
             <span className="border-b border-ink/10 pb-2">Corporate Events</span>
             <span className="border-b border-ink/10 pb-2">Special Occasions</span>
           </div>
-          <ul className="mt-3 grid grid-cols-3 gap-3">
-            {work.map((w, i) => (
-              <li key={w} className="relative h-28 overflow-hidden rounded-lg sm:h-44"><Img name={w} alt={`Event showcase ${i + 1}`} sizes="30vw" /></li>
-            ))}
-          </ul>
+          <ServicesShowcaseGrid />
         </div>
       </section>
 

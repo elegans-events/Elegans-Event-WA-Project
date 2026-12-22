@@ -72,6 +72,24 @@ const listPublicGalleryRoute = createRoute({
   },
 });
 
+const listAdminGalleryRoute = createRoute({
+  method: "get",
+  path: "/",
+  tags: ["Gallery"],
+  summary: "List all curated portfolio gallery items including drafts (Admin)",
+  request: { query: GalleryListQuerySchema },
+  responses: {
+    200: {
+      description: "All portfolio gallery items",
+      content: { "application/json": { schema: GalleryListResponseSchema } },
+    },
+    403: {
+      description: "Admin access required",
+      content: { "application/json": { schema: ErrorEnvelopeSchema } },
+    },
+  },
+});
+
 const galleryUploadUrlRoute = createRoute({
   method: "post",
   path: "/upload-url",
@@ -233,6 +251,12 @@ export function createGalleryRouter(
 
   router.use("*", createAuthMiddleware(deps));
   router.use("*", requireAdmin());
+
+  router.openapi(listAdminGalleryRoute, async (c) => {
+    const query = c.req.valid("query");
+    const result = await service.listAdminGallery(query);
+    return c.json(result, 200);
+  });
 
   router.openapi(galleryUploadUrlRoute, async (c) => {
     const auth = c.get("auth")!;

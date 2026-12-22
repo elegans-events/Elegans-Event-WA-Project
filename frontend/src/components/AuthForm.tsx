@@ -83,7 +83,7 @@ export default function AuthForm({ mode }: { mode: AuthMode }) {
         if (authError) throw authError;
         const { data: staff, error: staffError } = await supabase
           .from("staff_profiles")
-          .select("id, status, role_tier")
+          .select("id, status, role_tier, must_change_password")
           .eq("id", data.user.id)
           .maybeSingle();
         if (staffError) throw staffError;
@@ -91,8 +91,15 @@ export default function AuthForm({ mode }: { mode: AuthMode }) {
           await supabase.auth.signOut();
           throw new Error("This staff account is inactive. Please contact an administrator.");
         }
+        if (staff?.must_change_password) {
+          router.push("/complete-first-login");
+          router.refresh();
+          return;
+        }
+        const nextParam = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("next") : null;
+        const safeNext = nextParam && nextParam.startsWith("/") && !nextParam.startsWith("//") ? nextParam : null;
         router.push(
-          staff ? (staff.role_tier === "admin" ? "/admin" : "/staff") : "/spaces",
+          safeNext || (staff ? (staff.role_tier === "admin" ? "/admin" : "/staff") : "/spaces"),
         );
         router.refresh();
         return;

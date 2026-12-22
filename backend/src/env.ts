@@ -60,9 +60,41 @@ const EnvSchema = z.object({
     .optional(),
   SENTRY_RELEASE: z.string().optional(),
   TURNSTILE_SECRET_KEY: z.string().min(1).optional(),
+  TRUSTED_PROXY_COUNT: z.coerce.number().int().min(0).max(10).default(1),
   RATE_LIMIT_REDIS_URL: z.string().optional(),
   UPSTASH_REDIS_REST_URL: z.string().url().optional(),
   UPSTASH_REDIS_REST_TOKEN: z.string().min(1).optional(),
+}).superRefine((env, ctx) => {
+  if (env.NODE_ENV === "production") {
+    if (!env.TURNSTILE_SECRET_KEY) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["TURNSTILE_SECRET_KEY"],
+        message: "TURNSTILE_SECRET_KEY is required in production",
+      });
+    }
+    if (!env.UPSTASH_REDIS_REST_URL) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["UPSTASH_REDIS_REST_URL"],
+        message: "UPSTASH_REDIS_REST_URL is required in production",
+      });
+    }
+    if (!env.UPSTASH_REDIS_REST_TOKEN) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["UPSTASH_REDIS_REST_TOKEN"],
+        message: "UPSTASH_REDIS_REST_TOKEN is required in production",
+      });
+    }
+    if (env.ENABLE_OPENAPI_DOCS) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["ENABLE_OPENAPI_DOCS"],
+        message: "ENABLE_OPENAPI_DOCS must be false in production",
+      });
+    }
+  }
 });
 
 export type AppEnv = z.infer<typeof EnvSchema>;

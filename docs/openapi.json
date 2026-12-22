@@ -516,80 +516,132 @@
         }
       }
     },
-    "/api/gallery/upload-url": {
-      "post": {
+    "/api/gallery": {
+      "get": {
         "tags": [
           "Gallery"
         ],
-        "summary": "Request a signed upload URL for a curated portfolio image (Admin)",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "category": {
-                    "type": "string",
-                    "enum": [
-                      "weddings",
-                      "corporate",
-                      "occasions",
-                      "birthdays",
-                      "anniversaries",
-                      "fundraisers",
-                      "galas",
-                      "themed_parties"
-                    ]
-                  },
-                  "contentType": {
-                    "type": "string",
-                    "enum": [
-                      "image/jpeg",
-                      "image/png",
-                      "image/webp"
-                    ]
-                  },
-                  "fileSizeBytes": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 8388608
-                  }
+        "summary": "List all curated portfolio gallery items including drafts (Admin)",
+        "parameters": [
+          {
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "all"
+                  ]
                 },
-                "required": [
-                  "category",
-                  "contentType",
-                  "fileSizeBytes"
-                ]
-              }
-            }
+                {
+                  "type": "string",
+                  "enum": [
+                    "weddings",
+                    "corporate",
+                    "occasions",
+                    "birthdays",
+                    "anniversaries",
+                    "fundraisers",
+                    "galas",
+                    "themed_parties"
+                  ]
+                }
+              ],
+              "default": "all"
+            },
+            "required": false,
+            "name": "category",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            },
+            "required": false,
+            "name": "featuredOnly",
+            "in": "query"
           }
-        },
+        ],
         "responses": {
           "200": {
-            "description": "Signed Storage upload URL",
+            "description": "All portfolio gallery items",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "uploadUrl": {
-                      "type": "string",
-                      "format": "uri"
-                    },
-                    "storagePath": {
-                      "type": "string"
-                    },
-                    "expiresInSeconds": {
-                      "type": "integer",
-                      "minimum": 0,
-                      "exclusiveMinimum": true
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "locationLabel": {
+                            "type": "string"
+                          },
+                          "category": {
+                            "type": "string",
+                            "enum": [
+                              "weddings",
+                              "corporate",
+                              "occasions",
+                              "birthdays",
+                              "anniversaries",
+                              "fundraisers",
+                              "galas",
+                              "themed_parties"
+                            ]
+                          },
+                          "subTag": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "storagePath": {
+                            "type": "string"
+                          },
+                          "publicUrl": {
+                            "type": "string"
+                          },
+                          "isFeatured": {
+                            "type": "boolean"
+                          },
+                          "isPublished": {
+                            "type": "boolean"
+                          },
+                          "displayOrder": {
+                            "type": "integer"
+                          },
+                          "createdAt": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "title",
+                          "locationLabel",
+                          "category",
+                          "subTag",
+                          "storagePath",
+                          "publicUrl",
+                          "isFeatured",
+                          "isPublished",
+                          "displayOrder",
+                          "createdAt"
+                        ]
+                      }
                     }
                   },
                   "required": [
-                    "uploadUrl",
-                    "storagePath",
-                    "expiresInSeconds"
+                    "items"
                   ]
                 }
               }
@@ -645,9 +697,7 @@
             }
           }
         }
-      }
-    },
-    "/api/gallery": {
+      },
       "post": {
         "tags": [
           "Gallery"
@@ -781,6 +831,137 @@
                     "isPublished",
                     "displayOrder",
                     "createdAt"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin access required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        },
+                        "fieldErrors": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "details": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "nullable": true
+                          }
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/gallery/upload-url": {
+      "post": {
+        "tags": [
+          "Gallery"
+        ],
+        "summary": "Request a signed upload URL for a curated portfolio image (Admin)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "category": {
+                    "type": "string",
+                    "enum": [
+                      "weddings",
+                      "corporate",
+                      "occasions",
+                      "birthdays",
+                      "anniversaries",
+                      "fundraisers",
+                      "galas",
+                      "themed_parties"
+                    ]
+                  },
+                  "contentType": {
+                    "type": "string",
+                    "enum": [
+                      "image/jpeg",
+                      "image/png",
+                      "image/webp"
+                    ]
+                  },
+                  "fileSizeBytes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 8388608
+                  }
+                },
+                "required": [
+                  "category",
+                  "contentType",
+                  "fileSizeBytes"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Signed Storage upload URL",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "uploadUrl": {
+                      "type": "string",
+                      "format": "uri"
+                    },
+                    "storagePath": {
+                      "type": "string"
+                    },
+                    "expiresInSeconds": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "exclusiveMinimum": true
+                    }
+                  },
+                  "required": [
+                    "uploadUrl",
+                    "storagePath",
+                    "expiresInSeconds"
                   ]
                 }
               }
@@ -1504,6 +1685,11 @@
                     "type": "string",
                     "maxLength": 254,
                     "format": "email"
+                  },
+                  "turnstileToken": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096
                   }
                 },
                 "required": [
