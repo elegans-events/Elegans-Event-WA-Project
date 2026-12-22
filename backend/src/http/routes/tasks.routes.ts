@@ -8,6 +8,7 @@ import {
   TaskItemSchema,
   TasksListQuerySchema,
   TasksListResponseSchema,
+  TaskQueryRequestSchema,
   UpdateTaskRequestSchema,
   UpdateTaskStatusRequestSchema,
   UuidSchema,
@@ -131,6 +132,30 @@ const updateTaskStatusRoute = createRoute({
   },
 });
 
+const queryTaskRoute = createRoute({
+  method: "post",
+  path: "/{id}/query",
+  tags: ["Tasks"],
+  summary: "Send an administrator query to the staff member assigned to a task",
+  request: {
+    params: z.object({ id: UuidSchema }),
+    body: {
+      required: true,
+      content: { "application/json": { schema: TaskQueryRequestSchema } },
+    },
+  },
+  responses: {
+    200: {
+      description: "Query sent",
+      content: { "application/json": { schema: ActionSuccessResponseSchema } },
+    },
+    404: {
+      description: "Task not found",
+      content: { "application/json": { schema: ErrorEnvelopeSchema } },
+    },
+  },
+});
+
 const deleteTaskRoute = createRoute({
   method: "delete",
   path: "/{id}",
@@ -241,6 +266,23 @@ export function createTasksRouter(
       requestMeta: extractRequestMeta(c),
     });
     return c.json(updated, 200);
+  });
+
+  router.use("/:id/query", forMethods(["POST"], requireAdmin()));
+  router.openapi(queryTaskRoute, async (c) => {
+    const auth = c.get("auth")!;
+    const { id } = c.req.valid("param");
+    const input = c.req.valid("json");
+    await service.queryTask({
+      id,
+      input,
+      actor: auth,
+      requestMeta: extractRequestMeta(c),
+    });
+    return c.json(
+      { ok: true as const, message: "Query sent to the assigned staff member." },
+      200,
+    );
   });
 
   router.use("/:id", forMethods(["DELETE"], requireAdmin()));

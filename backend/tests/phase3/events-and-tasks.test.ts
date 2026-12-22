@@ -340,6 +340,8 @@ describe("Phase 3: Events, GiST Shift Overlap, and Tasks", () => {
           createdAt: "2026-12-01T10:00:00Z",
           updatedAt: "2026-12-05T12:00:00Z",
         }),
+      queryTask: () => Promise.resolve(),
+      softDeleteTask: () => Promise.resolve(),
     };
 
     app.route(

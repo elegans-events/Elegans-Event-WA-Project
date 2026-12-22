@@ -8,6 +8,7 @@ import {
   type TaskItemSchema,
   type TasksListQuery,
   type TasksListResponseSchema,
+  type TaskQueryRequest,
   type UpdateTaskRequest,
   type UpdateTaskStatusRequest,
 } from "@elegans/shared";
@@ -59,6 +60,12 @@ export interface TasksService {
     userSupabase: TypedSupabaseClient;
     requestMeta: RequestMeta;
   }): Promise<TaskItem>;
+  queryTask(params: {
+    id: string;
+    input: TaskQueryRequest;
+    actor: AuthContext;
+    requestMeta: RequestMeta;
+  }): Promise<void>;
   softDeleteTask(params: {
     id: string;
     actor: AuthContext;
@@ -934,6 +941,74 @@ export function createSupabaseTasksService(
         eventTitle: ev?.title ?? "Event",
         assignedToName: assignee?.full_name ?? "Assignee",
         nowMs: Date.now(),
+      });
+    },
+
+    async queryTask({ id, input, actor, requestMeta }) {
+      const admin = requireAdminSupabase(deps);
+      const { data: task, error: taskError } = await admin
+        .from("tasks")
+        .select("id, task_code, title, assigned_to, event_id, status")
+        .eq("id", id)
+        .is("deleted_at", null)
+        .maybeSingle();
+
+      if (taskError) {
+        throw new AppError({
+          code: ERROR_CODES.INTERNAL_ERROR,
+          status: 500,
+          message: "Failed to verify task before sending the query.",
+          cause: taskError,
+        });
+      }
+      if (!task) {
+        throw new AppError({
+          code: ERROR_CODES.RESOURCE_NOT_FOUND,
+          status: 404,
+          message: "Task was not found.",
+        });
+      }
+
+      const { error: notificationError } = await admin
+        .from("notifications")
+        .insert({
+          recipient_id: task.assigned_to,
+          actor_id: actor.userId,
+          category: "task_updated",
+          title: `Query on Task: ${task.task_code}`,
+          body: input.message,
+          target_type: "task",
+          target_id: task.id,
+          target_code: task.task_code,
+        });
+      if (notificationError) {
+        throw new AppError({
+          code: ERROR_CODES.INTERNAL_ERROR,
+          status: 500,
+          message: "Failed to send the task query.",
+          cause: notificationError,
+        });
+      }
+
+      await admin.from("task_logs").insert({
+        task_id: task.id,
+        actor_id: actor.userId,
+        from_status: task.status,
+        to_status: task.status,
+        note: `Administrator query: ${input.message}`,
+      });
+
+      await recordAudit(admin, deps.logger, {
+        actorId: actor.userId,
+        requestMeta,
+        action: "task.query_sent",
+        targetType: "tasks",
+        targetId: task.id,
+        metadata: {
+          taskCode: task.task_code,
+          assignedTo: task.assigned_to,
+          eventId: task.event_id,
+        },
       });
     },
 

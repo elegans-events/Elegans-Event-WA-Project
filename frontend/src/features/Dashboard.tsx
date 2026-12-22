@@ -3,8 +3,9 @@ import Link from "next/link";
 import { useState } from "react";
 import { Bookmark, CalendarDays, CheckCircle2, ClipboardList, Clock, DollarSign, MessageSquare, Pencil, Plus, Users } from "lucide-react";
 import { useApi, useMe } from "@/lib/hooks";
-import { Badge, Card, CardHeader, Pills, Stat, State, Table, taskBadge, PageHeader } from "@/components/DashboardUi";
+import { Badge, Card, CardHeader, Pills, Stat, State, Table, taskBadge, PageHeader, useToast } from "@/components/DashboardUi";
 import { fmtDate, fmtMoney, fmtTime } from "@/lib/utils";
+import { api, errMsg } from "@/lib/api";
 
 interface ActivityEntry {
   id: string;
@@ -28,6 +29,7 @@ interface DashboardTask {
   id: string;
   title: string;
   eventTitle: string;
+  assignedTo?: string;
   assignedToName?: string;
   dueAt: string;
   priority: string;
@@ -65,8 +67,31 @@ function Activity({ rows }: { rows: ActivityEntry[] }) {
 export default function Dashboard({ base }: { base: "admin" | "staff" }) {
   const { me } = useMe(); const admin = base === "admin";
   const [tab, setTab] = useState("all");
+  const toast = useToast();
+  const [queryTask, setQueryTask] = useState<DashboardTask | null>(null);
+  const [queryMessage, setQueryMessage] = useState("");
+  const [querySending, setQuerySending] = useState(false);
   const { data, loading, error, reload } = useApi<DashboardResponse>(admin ? "/dashboard/admin" : "/dashboard/coordinator", admin ? {} : { tab });
   const k = data?.kpis || {}; const cur = k.primaryCurrency || "USD";
+  async function sendQuery() {
+    if (!queryTask) return;
+    const message = queryMessage.trim();
+    if (message.length < 2) {
+      toast.show("Enter a query message.", "err");
+      return;
+    }
+    setQuerySending(true);
+    try {
+      await api(`/tasks/${queryTask.id}/query`, { method: "POST", body: { message } });
+      toast.show(`Query sent to ${queryTask.assignedToName || "the assigned staff member"}`);
+      setQueryTask(null);
+      setQueryMessage("");
+    } catch (e: unknown) {
+      toast.show(errMsg(e), "err");
+    } finally {
+      setQuerySending(false);
+    }
+  }
   return (<>
     <PageHeader title={`Welcome back, ${me?.fullName?.split(" ")[0] || ""}`} sub={admin ? "Here is what is happening across your business today." : "Here is an overview of your assigned tasks, upcoming events, and schedule updates today."} />
     <State loading={loading && !data} error={error} reload={reload}>{data && <div className="space-y-6">
@@ -93,6 +118,19 @@ export default function Dashboard({ base }: { base: "admin" | "staff" }) {
         <Table rows={data.attentionTasks || []} empty="Nothing needs attention" cols={[
           { h: "Task", r: (t) => <Link href={`/${base}/tasks/${t.id}`} className="font-medium hover:text-rose-deep">{t.title}<span className="block text-xs font-normal text-neutral-500">{t.eventTitle}</span></Link> },
           ...(admin ? [{ h: "Assigned staff", r: (t: DashboardTask) => t.assignedToName }] : []),
-          { h: "Due date", r: (t) => fmtDate(t.dueAt) }, { h: "Priority", r: (t) => <Badge v={t.priority} /> }, { h: "Status", r: (t) => taskBadge(t) }]} /></Card>
-    </div>}</State></>);
+          { h: "Due date", r: (t) => fmtDate(t.dueAt) }, { h: "Priority", r: (t) => <Badge v={t.priority} /> }, { h: "Status", r: (t) => taskBadge(t) },
+          ...(admin ? [{ h: "", right: true, r: (t: DashboardTask) => <button type="button" className="btn-ghost !py-1" onClick={() => { setQueryTask(t); setQueryMessage(""); }}>Query</button> }] : [])]} /></Card>
+    </div>}</State>
+    {queryTask && <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !querySending) setQueryTask(null); }}>
+      <section role="dialog" aria-modal="true" aria-labelledby="task-query-title" className="w-full max-w-lg rounded-2xl border border-line bg-white p-6 text-ink shadow-2xl">
+        <div className="flex items-start justify-between gap-4">
+          <div><p className="eyebrow">Task query</p><h2 id="task-query-title" className="mt-2 text-xl font-semibold">{queryTask.title}</h2><p className="mt-1 text-xs text-neutral-500">Send a message to {queryTask.assignedToName || "the assigned staff member"}.</p></div>
+          <button type="button" aria-label="Close query" className="rounded-full px-2 py-1 text-xl text-neutral-500" disabled={querySending} onClick={() => setQueryTask(null)}>×</button>
+        </div>
+        <label className="mt-5 block text-xs font-medium">Message<textarea className="input mt-2 min-h-[120px] resize-y" maxLength={500} value={queryMessage} onChange={(event) => setQueryMessage(event.target.value)} placeholder="Ask for an update or clarify what you need…" autoFocus /></label>
+        <div className="mt-2 flex justify-between text-[11px] text-neutral-400"><span>The message will appear in staff notifications.</span><span>{queryMessage.length}/500</span></div>
+        <div className="mt-5 flex justify-end gap-3"><button type="button" className="btn-ghost" disabled={querySending} onClick={() => setQueryTask(null)}>Cancel</button><button type="button" className="btn-primary" disabled={querySending} onClick={sendQuery}>{querySending ? "Sending…" : "Send query"}</button></div>
+      </section>
+    </div>}
+    {toast.node}</>);
 }

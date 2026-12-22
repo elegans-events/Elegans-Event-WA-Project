@@ -58,6 +58,15 @@ export type UpdateTaskStatusRequest = z.infer<
   typeof UpdateTaskStatusRequestSchema
 >;
 
+export const TaskQueryRequestSchema = z.object({
+  message: z
+    .string()
+    .trim()
+    .min(2, "Enter a query message")
+    .max(500, "Query message must be 500 characters or fewer"),
+});
+export type TaskQueryRequest = z.infer<typeof TaskQueryRequestSchema>;
+
 export const TaskItemSchema = z.object({
   id: z.string().uuid(),
   taskCode: z.string(),
