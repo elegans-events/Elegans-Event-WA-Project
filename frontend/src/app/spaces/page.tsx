@@ -253,7 +253,7 @@ export default function SpacesPage() {
           const cachedSpaceId = window.localStorage.getItem("elegans-selected-space");
           if (cachedSpaceId) {
             const cachedSpace = (result.spaces ?? []).find((space) => space.id === cachedSpaceId);
-            if (cachedSpace) setSelectedSpace(cachedSpace);
+            if (cachedSpace) setSelectedSpaceId(cachedSpace.id);
           }
         }
       })
@@ -284,6 +284,12 @@ export default function SpacesPage() {
     setNotice("");
     setSelectedDate("");
     setEventNotes("");
+    if (publicMode) {
+      window.localStorage.setItem("elegans-selected-space", space.id);
+      window.localStorage.setItem("elegans-selected-space-name", space.name);
+      router.push("/signup");
+      return;
+    }
     setSelectedSpaceId(space.id);
   }
 
@@ -310,6 +316,8 @@ export default function SpacesPage() {
       const nextRequests = await loadRequests(userData.user.id, spaces);
       setRequests(nextRequests);
       setSelectedSpaceId(null);
+      window.localStorage.removeItem("elegans-selected-space");
+      window.localStorage.removeItem("elegans-selected-space-name");
       setNotice("Your request has been sent to our team. We’ll be in touch to confirm the space.");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to send your request.");
