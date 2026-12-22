@@ -829,7 +829,7 @@ export function createSupabasePaymentsService(
         paymentDate: row.payment_date,
         studio: {
           studioName: studio?.studio_name ?? "Élégans Events",
-          officeLabel: studio?.office_label ?? "Karachi · Luxury Events",
+          officeLabel: studio?.office_label ?? "United States · Luxury Events",
           supportEmail: studio?.support_email ?? "support@elegansevents.com",
         },
         client: {

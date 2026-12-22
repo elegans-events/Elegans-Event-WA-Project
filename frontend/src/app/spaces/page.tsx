@@ -146,6 +146,7 @@ export default function SpacesPage() {
   const [selectedDate, setSelectedDate] = useState("");
   const [eventNotes, setEventNotes] = useState("");
   const [sending, setSending] = useState(false);
+  const [publicMode, setPublicMode] = useState(false);
 
   const loadRequests = useCallback(async (clientId: string, spaceRows: Space[]) => {
     const { data, error: requestError } = await getSupabaseBrowserClient()
@@ -168,7 +169,13 @@ export default function SpacesPage() {
       const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
       if (sessionError) throw sessionError;
       if (!sessionData.session) {
-        return { redirect: "/login?next=/spaces" as const };
+        const { data: spaceRows, error: spacesError } = await supabase
+          .from("spaces")
+          .select("*")
+          .eq("is_active", true)
+          .order("name");
+        if (spacesError) throw spacesError;
+        return { publicMode: true as const, spaces: spaceRows ?? [] };
       }
       const { data: userData, error: userError } = await supabase.auth.getUser();
       if (userError) {
@@ -204,6 +211,11 @@ export default function SpacesPage() {
           router.replace(result.redirect);
           return;
         }
+        if ("publicMode" in result && result.publicMode) {
+          setPublicMode(true);
+          setSpaces(result.spaces ?? []);
+          return;
+        }
         if ("missingProfile" in result && result.missingProfile) {
           setError("Your client profile is not ready yet. Please sign out and sign in again, or contact support.");
           return;
@@ -222,6 +234,11 @@ export default function SpacesPage() {
           }
           setSpaces(result.spaces ?? []);
           setRequests(result.requests ?? []);
+          const cachedSpaceId = window.localStorage.getItem("elegans-selected-space");
+          if (cachedSpaceId) {
+            const cachedSpace = (result.spaces ?? []).find((space) => space.id === cachedSpaceId);
+            if (cachedSpace) setSelectedSpace(cachedSpace);
+          }
         }
       })
       .catch((cause: unknown) => {
@@ -251,6 +268,12 @@ export default function SpacesPage() {
     setNotice("");
     setSelectedDate("");
     setEventNotes("");
+    if (publicMode) {
+      window.localStorage.setItem("elegans-selected-space", space.id);
+      window.localStorage.setItem("elegans-selected-space-name", space.name);
+      router.push("/signup");
+      return;
+    }
     setSelectedSpace(space);
   }
 
@@ -277,6 +300,8 @@ export default function SpacesPage() {
       const nextRequests = await loadRequests(userData.user.id, spaces);
       setRequests(nextRequests);
       setSelectedSpace(null);
+      window.localStorage.removeItem("elegans-selected-space");
+      window.localStorage.removeItem("elegans-selected-space-name");
       setNotice("Your request has been sent to our team. We’ll be in touch to confirm the space.");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to send your request.");

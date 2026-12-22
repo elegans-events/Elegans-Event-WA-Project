@@ -7,6 +7,7 @@ import { api, ApiError, Row } from "@/lib/api";
 import { useApi, useDebounced, items } from "@/lib/hooks";
 import { Avatar, Badge, Card, CardHeader, Field, KV, PageHeader, Pager, Select, State, Stat, Table, useToast } from "@/components/DashboardUi";
 import { fmtDate, fmtMoney, label } from "@/lib/utils";
+import { PhoneInput } from "@/components/FormControls";
 
 export function ClientsList({ base }: { base: "admin" | "staff" }) {
   const sp = useSearchParams(); const router = useRouter();
@@ -50,9 +51,9 @@ export function ClientForm({ id }: { id?: string }) {
         <div className="grid gap-4 p-5 sm:grid-cols-2">
           <div className="sm:col-span-2"><Field label="Full name" error={E("fullName")}><input className="input" value={f.fullName} onChange={set("fullName")} placeholder="e.g. Zara & Bilal or Siddiqui Family" /></Field></div>
           <Field label="Email address" error={E("email")}><input className="input" type="email" value={f.email} onChange={set("email")} /></Field>
-          <Field label="Phone number" error={E("phone")}><input className="input" value={f.phone} onChange={set("phone")} placeholder="+92 300 1234567" /></Field>
+          <Field label="Phone number" error={E("phone")}><PhoneInput value={String(f.phone ?? "")} onChange={(value) => setF({ ...f, phone: value })} className="input" /></Field>
           <Field label="Address" error={E("address")}><input className="input" value={f.address} onChange={set("address")} /></Field>
-          <Field label="Area" error={E("area")}><input className="input" value={f.area} onChange={set("area")} placeholder="e.g. DHA Phase 6" /></Field>
+          <Field label="Area" error={E("area")}><input className="input" value={f.area} onChange={set("area")} placeholder="e.g. Manhattan" /></Field>
           <div className="sm:col-span-2"><Field label={`Notes (${f.notes.length}/400)`} error={E("notes")}><textarea className="input min-h-[96px]" maxLength={400} value={f.notes} onChange={set("notes")} /></Field></div>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.isVip} onChange={set("isVip")} /> Mark as VIP client</label></div>
         <div className="flex justify-end gap-3 border-t border-line p-5"><button className="btn-ghost" onClick={() => router.back()}>Cancel</button><button className="btn-dark" disabled={busy} onClick={save}>{busy ? "Saving…" : id ? "Save Changes" : "Save Client"}</button></div></Card>

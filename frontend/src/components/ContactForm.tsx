@@ -5,6 +5,7 @@ import {
   submitPublicEnquiry,
   type PublicEnquiryResult,
 } from "@/lib/api";
+import { PhoneInput } from "@/components/FormControls";
 
 const fieldBase = "mt-1.5 w-full rounded-lg border border-white/15 px-3 py-2.5 text-xs";
 const field = `${fieldBase} bg-white text-ink placeholder:text-ink/40`;
@@ -15,6 +16,7 @@ export default function ContactForm() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [submitted, setSubmitted] = useState<PublicEnquiryResult | null>(null);
+  const [phone, setPhone] = useState("+1 ");
   const idempotencyKeyRef = useRef<string | null>(null);
 
   function resetAttemptKey() {
@@ -29,7 +31,6 @@ export default function ContactForm() {
     const formData = new FormData(form);
     const fullName = String(formData.get("name") ?? "").trim();
     const email = String(formData.get("email") ?? "").trim();
-    const phone = String(formData.get("phone") ?? "").trim();
     const eventType = String(formData.get("type") ?? "").trim();
     const eventDate = String(formData.get("date") ?? "").trim();
     const message = String(formData.get("brief") ?? "").trim();
@@ -121,7 +122,7 @@ export default function ContactForm() {
       <div className="mt-6 grid gap-4 sm:grid-cols-2">
         <div><label className={label} htmlFor="name">Full name *</label><input id="name" name="name" required minLength={2} maxLength={160} placeholder="Enter your full name" className={field} /></div>
         <div><label className={label} htmlFor="email">Email address *</label><input id="email" name="email" type="email" required maxLength={254} placeholder="you@example.com" className={field} /></div>
-        <div><label className={label} htmlFor="phone">Phone number *</label><input id="phone" name="phone" type="tel" required minLength={7} maxLength={32} placeholder="+44 (0) 7000 000000" className={field} /></div>
+        <div><label className={label} htmlFor="phone">Phone number *</label><PhoneInput name="phone" value={phone} onChange={setPhone} required className={field} /></div>
         <div>
           <label className={label} htmlFor="type">Event type *</label>
           <select id="type" name="type" required defaultValue="" className={darkField}>

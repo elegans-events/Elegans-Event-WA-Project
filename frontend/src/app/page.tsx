@@ -32,13 +32,13 @@ export default function HomePage() {
         text="Bespoke corporate events, weddings, and special occasions, planned with a client-first approach and a passion for perfection."
         primary={{ label: "Explore our services ↗", href: "/services" }}
         secondary={{ label: "Contact us", href: "/contact" }}
-        images={[{ name: "home-hero", alt: "Floral dinner table at an Élégans event", className: "h-80 w-72 sm:h-[26rem] sm:w-80" }]}
+        images={[{ name: "home-hero", alt: "Floral dinner table at an Élégans event", className: "h-80 w-72 sm:h-[26rem] sm:w-80", position: "center" }]}
         floating={
           <>
             <span className={`${floatChip} -left-2 top-4`}>♡ Weddings</span>
             <span className={`${floatChip} -right-2 top-1/2`}>Corporate</span>
             <div className="absolute -bottom-4 right-0 h-16 w-16 overflow-hidden rounded-full border-2 border-rose/70 sm:right-4">
-              <Img name="home-hero-circle" alt="Guests toasting" sizes="4rem" />
+              <Img name="home-hero-circle" alt="Guests toasting" sizes="4rem" position="58% center" />
             </div>
           </>
         }

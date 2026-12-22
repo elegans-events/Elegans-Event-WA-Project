@@ -19,9 +19,9 @@ import type { TypedSupabaseClient } from "../db/supabase.js";
 const DEFAULT_STUDIO: CachedStudioSettings = {
   studioName: "Élégans Events",
   studioVersion: "v2.4",
-  officeLabel: "Karachi · Luxury Events",
+  officeLabel: "United States · Luxury Events",
   defaultCurrency: "USD",
-  timezone: "Asia/Karachi",
+  timezone: "America/New_York",
 };
 
 export function createSupabaseAuthAdapter(
@@ -147,13 +147,31 @@ export function createSupabaseAuthAdapter(
               sp.must_change_password,
               sp.last_active_at,
               COALESCE(
-                ARRAY_AGG(DISTINCT p.key) FILTER (WHERE p.key IS NOT NULL),
+                ARRAY_AGG(DISTINCT
+                  CASE
+                    WHEN EXISTS (
+                      SELECT 1 FROM public.staff_permissions custom_scope
+                      WHERE custom_scope.staff_id = sp.id
+                    ) THEN custom_permission.key
+                    ELSE p.key
+                  END
+                ) FILTER (
+                  WHERE CASE
+                    WHEN EXISTS (
+                      SELECT 1 FROM public.staff_permissions custom_scope
+                      WHERE custom_scope.staff_id = sp.id
+                    ) THEN custom_permission.key IS NOT NULL
+                    ELSE p.key IS NOT NULL
+                  END
+                ),
                 ARRAY[]::text[]
               ) AS permission_keys
             FROM public.staff_profiles sp
             LEFT JOIN public.staff_roles sr ON sr.staff_id = sp.id
             LEFT JOIN public.role_permissions rp ON rp.role_id = sr.role_id
             LEFT JOIN public.permissions p ON p.id = rp.permission_id
+            LEFT JOIN public.staff_permissions spm ON spm.staff_id = sp.id
+            LEFT JOIN public.permissions custom_permission ON custom_permission.id = spm.permission_id
             WHERE sp.id = ${userId}::uuid
               AND sp.deleted_at IS NULL
             GROUP BY sp.id
@@ -193,7 +211,12 @@ export function createSupabaseAuthAdapter(
         };
       }
 
-      const [{ data: profile, error: profileError }, { data: roleRows }, studio] =
+      const [
+        { data: profile, error: profileError },
+        { data: roleRows },
+        { data: staffPermissionRows },
+        studio,
+      ] =
         await Promise.all([
           deps.adminSupabase
             .from("staff_profiles")
@@ -204,6 +227,10 @@ export function createSupabaseAuthAdapter(
           deps.adminSupabase
             .from("staff_roles")
             .select("role_id")
+            .eq("staff_id", userId),
+          deps.adminSupabase
+            .from("staff_permissions")
+            .select("permission_id")
             .eq("staff_id", userId),
           resolveStudioSettings(),
         ]);
@@ -235,6 +262,20 @@ export function createSupabaseAuthAdapter(
           if (permRows && permRows.length > 0) {
             resolvedPermissions.clear();
             for (const row of permRows) {
+              resolvedPermissions.add(row.key);
+            }
+          }
+
+          const staffPermissionIds = (staffPermissionRows ?? []).map(
+            (row) => row.permission_id,
+          );
+          if (staffPermissionIds.length > 0) {
+            resolvedPermissions.clear();
+            const { data: staffPermRows } = await deps.adminSupabase
+              .from("permissions")
+              .select("key")
+              .in("id", staffPermissionIds);
+            for (const row of staffPermRows ?? []) {
               resolvedPermissions.add(row.key);
             }
           }

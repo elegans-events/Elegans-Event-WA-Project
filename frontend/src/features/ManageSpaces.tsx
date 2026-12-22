@@ -20,7 +20,7 @@ type Draft = {
   isActive: boolean;
 };
 
-const currencies: Currency[] = ["USD", "PKR", "GBP"];
+const currencies: Currency[] = ["USD", "EUR", "GBP"];
 const statuses: SpaceRequest["status"][] = ["new", "reviewing", "approved", "declined"];
 const inputClass = "mt-2 w-full rounded-lg border border-white/10 bg-[#211827] px-3 py-2.5 text-sm text-white outline-none focus:border-rose";
 const buttonClass = "rounded-full border border-white/15 px-4 py-2 text-xs text-white/80 transition hover:bg-white/10";

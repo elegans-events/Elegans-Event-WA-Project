@@ -288,7 +288,7 @@ describe("Phase 2 Staff Management & Settings Routes", () => {
 
   it("blocks mass-assignment on /settings/me and restricts /settings/studio PATCH to Admin", async () => {
     const deps = buildDeps();
-    let studioCurrency: "USD" | "PKR" | "GBP" = "USD";
+    let studioCurrency: "USD" | "EUR" | "GBP" = "USD";
 
     const settingsService: SettingsService = {
       getMySettings: ({ auth, currentIp }) =>
@@ -437,7 +437,7 @@ describe("Phase 2 Staff Management & Settings Routes", () => {
         Authorization: "Bearer coord-token",
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ defaultCurrency: "PKR" }),
+      body: JSON.stringify({ defaultCurrency: "EUR" }),
     });
     expect(coordStudioPatch.status).toBe(403);
 
@@ -448,10 +448,10 @@ describe("Phase 2 Staff Management & Settings Routes", () => {
         Authorization: "Bearer admin-token",
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ defaultCurrency: "PKR" }),
+      body: JSON.stringify({ defaultCurrency: "EUR" }),
     });
     expect(adminStudioPatch.status).toBe(200);
-    expect((await adminStudioPatch.json()).defaultCurrency).toBe("PKR");
+    expect((await adminStudioPatch.json()).defaultCurrency).toBe("EUR");
   });
 
   it("uses caller userSupabase rather than adminSupabase for non-admin getMySettings, updateMyProfile, and createAvatarUploadUrl", async () => {
@@ -471,7 +471,7 @@ describe("Phase 2 Staff Management & Settings Routes", () => {
       studio_name: "Élégans Events",
       studio_version: "v2.4",
       office_label: "Karachi · Luxury Events",
-      default_currency: "PKR" as const,
+      default_currency: "EUR" as const,
       timezone: "Asia/Karachi",
       support_email: "support@elegansevents.pk",
       concierge_email: "concierge@elegansevents.pk",
@@ -681,7 +681,7 @@ describe("Phase 2 Staff Management & Settings Routes", () => {
     });
 
     expect(settings.profile.id).toBe(coord.userId);
-    expect(settings.studio.defaultCurrency).toBe("PKR");
+    expect(settings.studio.defaultCurrency).toBe("EUR");
     expect(settings.session.currentIp).toBe("203.0.113.10");
     expect(userStaffSelectCalls).toBe(1);
     expect(userStudioSelectCalls).toBe(1);
@@ -697,7 +697,7 @@ describe("Phase 2 Staff Management & Settings Routes", () => {
       userSupabase: mockUserSupabase,
       currentIp: "203.0.113.10",
     });
-    expect(settingsWithoutAdmin.studio.defaultCurrency).toBe("PKR");
+    expect(settingsWithoutAdmin.studio.defaultCurrency).toBe("EUR");
     expect(userStaffSelectCalls).toBe(2);
     expect(userStudioSelectCalls).toBe(2);
 

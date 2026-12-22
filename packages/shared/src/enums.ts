@@ -13,7 +13,7 @@ export const STAFF_ACCOUNT_STATUSES = [
 export type StaffAccountStatus = (typeof STAFF_ACCOUNT_STATUSES)[number];
 export const StaffAccountStatusSchema = z.enum(STAFF_ACCOUNT_STATUSES);
 
-export const CURRENCY_CODES = ["USD", "PKR", "GBP"] as const;
+export const CURRENCY_CODES = ["USD", "EUR", "GBP"] as const;
 export type CurrencyCode = (typeof CURRENCY_CODES)[number];
 export const CurrencyCodeSchema = z.enum(CURRENCY_CODES);
 

@@ -92,6 +92,12 @@ export interface Database {
         assigned_by: string | null;
         created_at: string;
       }>;
+      staff_permissions: TableDef<{
+        staff_id: string;
+        permission_id: string;
+        assigned_by: string | null;
+        assigned_at: string;
+      }>;
       staff_invitations: TableDef<{
         id: string;
         email: string;

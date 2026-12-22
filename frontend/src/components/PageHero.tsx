@@ -9,7 +9,7 @@ type Props = {
   text: string;
   primary: { label: string; href: string };
   secondary?: { label: string; href: string };
-  images: { name: string; alt: string; className: string }[];
+  images: { name: string; alt: string; className: string; position?: string }[];
   floating?: ReactNode;
   below?: ReactNode;
   marquee?: boolean;
@@ -38,7 +38,7 @@ export default function PageHero({ tag, title, text, primary, secondary, images,
           <div className="relative mx-auto flex items-end justify-center gap-3 md:justify-end">
             {images.map((im) => (
               <div key={im.name} className={`arch relative ${im.className}`}>
-                <Img name={im.name} alt={im.alt} priority sizes="(min-width: 768px) 20vw, 40vw" />
+                <Img name={im.name} alt={im.alt} priority sizes="(min-width: 768px) 20vw, 40vw" position={im.position} />
               </div>
             ))}
             {floating}

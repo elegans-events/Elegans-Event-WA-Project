@@ -26,7 +26,7 @@ export const staffAccountStatusEnum = pgEnum("staff_account_status", [
   "archived",
 ]);
 
-export const currencyCodeEnum = pgEnum("currency_code", ["USD", "PKR", "GBP"]);
+export const currencyCodeEnum = pgEnum("currency_code", ["USD", "EUR", "GBP"]);
 
 export const bookingLifecycleStatusEnum = pgEnum("booking_lifecycle_status", [
   "new_enquiry",
@@ -126,9 +126,9 @@ export const studioSettings = pgTable("studio_settings", {
   studioVersion: text("studio_version").notNull().default("v2.4"),
   officeLabel: text("office_label")
     .notNull()
-    .default("Karachi · Luxury Events"),
+    .default("United States · Luxury Events"),
   defaultCurrency: currencyCodeEnum("default_currency").notNull().default("USD"),
-  timezone: text("timezone").notNull().default("Asia/Karachi"),
+  timezone: text("timezone").notNull().default("America/New_York"),
   supportEmail: text("support_email")
     .notNull()
     .default("support@elegansevents.com"),

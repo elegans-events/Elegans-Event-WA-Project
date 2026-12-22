@@ -10,7 +10,7 @@ import {
   type JobRuntimeDependencies,
 } from "./runtime.js";
 
-const DEFAULT_STUDIO_TIMEZONE = "Asia/Karachi";
+const DEFAULT_STUDIO_TIMEZONE = "America/New_York";
 const EMAIL_BATCH_CONCURRENCY = 10;
 
 function resolveValidTimezone(rawTimezone: string | null | undefined): string {

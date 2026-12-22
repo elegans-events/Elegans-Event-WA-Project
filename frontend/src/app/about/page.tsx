@@ -33,12 +33,12 @@ export default function AboutPage() {
         primary={{ label: "Explore our services ↗", href: "/services" }}
         secondary={{ label: "Contact us", href: "/contact" }}
         images={[
-          { name: "about-hero-a", alt: "Grand ballroom with chandeliers", className: "h-72 w-36 sm:h-80 sm:w-44" },
-          { name: "about-hero-b", alt: "Floral dinner table", className: "h-80 w-36 sm:h-[22rem] sm:w-44" },
+          { name: "about-hero-a", alt: "Grand ballroom with chandeliers", className: "h-72 w-36 sm:h-80 sm:w-44", position: "52% center" },
+          { name: "about-hero-b", alt: "Floral dinner table", className: "h-80 w-36 sm:h-[22rem] sm:w-44", position: "center" },
         ]}
         floating={
           <div className="absolute -bottom-4 -right-2 h-28 w-24 overflow-hidden rounded-2xl border-2 border-white/10 shadow-xl sm:h-32 sm:w-28">
-            <Img name="about-hero-c" alt="Guests at an evening celebration" sizes="7rem" />
+            <Img name="about-hero-c" alt="Guests at an evening celebration" sizes="7rem" position="58% center" />
           </div>
         }
         marquee

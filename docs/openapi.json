@@ -1351,7 +1351,7 @@
                           "type": "string",
                           "enum": [
                             "USD",
-                            "PKR",
+                            "EUR",
                             "GBP"
                           ]
                         },
@@ -2585,6 +2585,12 @@
                           "coordinator"
                         ]
                       },
+                      "permissions": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
                       "setupMode": {
                         "type": "string",
                         "enum": [
@@ -2645,6 +2651,12 @@
                           "admin",
                           "coordinator"
                         ]
+                      },
+                      "permissions": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
                       },
                       "setupMode": {
                         "type": "string",
@@ -3094,6 +3106,12 @@
                       "suspended",
                       "archived"
                     ]
+                  },
+                  "permissions": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
                   }
                 }
               }
@@ -3531,7 +3549,7 @@
                           "type": "string",
                           "enum": [
                             "USD",
-                            "PKR",
+                            "EUR",
                             "GBP"
                           ]
                         },
@@ -3965,7 +3983,7 @@
                       "type": "string",
                       "enum": [
                         "USD",
-                        "PKR",
+                        "EUR",
                         "GBP"
                       ]
                     },
@@ -4026,7 +4044,7 @@
                     "type": "string",
                     "enum": [
                       "USD",
-                      "PKR",
+                      "EUR",
                       "GBP"
                     ]
                   },
@@ -4076,7 +4094,7 @@
                       "type": "string",
                       "enum": [
                         "USD",
-                        "PKR",
+                        "EUR",
                         "GBP"
                       ]
                     },
@@ -4668,7 +4686,7 @@
                           "type": "string",
                           "enum": [
                             "USD",
-                            "PKR",
+                            "EUR",
                             "GBP"
                           ]
                         },
@@ -4702,7 +4720,7 @@
                             "type": "string",
                             "enum": [
                               "USD",
-                              "PKR",
+                              "EUR",
                               "GBP"
                             ]
                           },
@@ -4788,7 +4806,7 @@
                             "type": "string",
                             "enum": [
                               "USD",
-                              "PKR",
+                              "EUR",
                               "GBP"
                             ]
                           },
@@ -7504,7 +7522,7 @@
                     "type": "string",
                     "enum": [
                       "USD",
-                      "PKR",
+                      "EUR",
                       "GBP"
                     ],
                     "default": "USD"
@@ -8235,7 +8253,7 @@
                           "type": "string",
                           "enum": [
                             "USD",
-                            "PKR",
+                            "EUR",
                             "GBP"
                           ]
                         },
@@ -8628,7 +8646,7 @@
                     "type": "string",
                     "enum": [
                       "USD",
-                      "PKR",
+                      "EUR",
                       "GBP"
                     ]
                   },
@@ -10294,7 +10312,7 @@
                           "type": "string",
                           "enum": [
                             "USD",
-                            "PKR",
+                            "EUR",
                             "GBP"
                           ]
                         },
@@ -13426,7 +13444,7 @@
                       "type": "string",
                       "enum": [
                         "USD",
-                        "PKR",
+                        "EUR",
                         "GBP"
                       ]
                     },
@@ -13468,7 +13486,7 @@
                             "type": "string",
                             "enum": [
                               "USD",
-                              "PKR",
+                              "EUR",
                               "GBP"
                             ]
                           },
@@ -13773,7 +13791,7 @@
                             "type": "string",
                             "enum": [
                               "USD",
-                              "PKR",
+                              "EUR",
                               "GBP"
                             ]
                           },
@@ -13921,7 +13939,7 @@
                     "type": "string",
                     "enum": [
                       "USD",
-                      "PKR",
+                      "EUR",
                       "GBP"
                     ]
                   },
@@ -14037,7 +14055,7 @@
                           "type": "string",
                           "enum": [
                             "USD",
-                            "PKR",
+                            "EUR",
                             "GBP"
                           ]
                         },
@@ -14256,7 +14274,7 @@
                           "type": "string",
                           "enum": [
                             "USD",
-                            "PKR",
+                            "EUR",
                             "GBP"
                           ]
                         },
@@ -14329,7 +14347,7 @@
                           "type": "string",
                           "enum": [
                             "USD",
-                            "PKR",
+                            "EUR",
                             "GBP"
                           ]
                         },
@@ -14548,7 +14566,7 @@
                       "type": "string",
                       "enum": [
                         "USD",
-                        "PKR",
+                        "EUR",
                         "GBP"
                       ]
                     },
@@ -14747,7 +14765,7 @@
                       "type": "string",
                       "enum": [
                         "USD",
-                        "PKR",
+                        "EUR",
                         "GBP"
                       ]
                     },
@@ -15179,7 +15197,7 @@
                           "type": "string",
                           "enum": [
                             "USD",
-                            "PKR",
+                            "EUR",
                             "GBP"
                           ]
                         }
@@ -15203,7 +15221,7 @@
                             "type": "string",
                             "enum": [
                               "USD",
-                              "PKR",
+                              "EUR",
                               "GBP"
                             ]
                           },

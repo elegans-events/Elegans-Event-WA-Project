@@ -22,7 +22,7 @@ CREATE TYPE public.staff_account_status AS ENUM (
   'archived'
 );
 
-CREATE TYPE public.currency_code AS ENUM ('USD', 'PKR', 'GBP');
+CREATE TYPE public.currency_code AS ENUM ('USD', 'EUR', 'GBP');
 
 CREATE TYPE public.booking_lifecycle_status AS ENUM (
   'new_enquiry',
@@ -165,9 +165,9 @@ CREATE TABLE public.studio_settings (
   singleton_key boolean NOT NULL DEFAULT true UNIQUE CHECK (singleton_key = true),
   studio_name text NOT NULL DEFAULT 'Élégans Events',
   studio_version text NOT NULL DEFAULT 'v2.4',
-  office_label text NOT NULL DEFAULT 'Karachi · Luxury Events',
+  office_label text NOT NULL DEFAULT 'United States · Luxury Events',
   default_currency public.currency_code NOT NULL DEFAULT 'USD',
-  timezone text NOT NULL DEFAULT 'Asia/Karachi',
+  timezone text NOT NULL DEFAULT 'America/New_York',
   support_email text NOT NULL DEFAULT 'support@elegansevents.com',
   concierge_email text NOT NULL DEFAULT 'concierge@elegansevents.com',
   created_at timestamptz NOT NULL DEFAULT now(),

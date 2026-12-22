@@ -52,7 +52,24 @@ export function Shell({ role, children }: { role: "admin" | "staff"; children: R
   }, [me?.avatarUrl]);
   if (loading) return <div className="min-h-screen"><Spinner /></div>;
   if (error || !me) return <div className="grid min-h-screen place-items-center p-6 text-sm text-red-700">{error || "Could not load your account."}</div>;
-  const nav = role === "admin" ? ADMIN_NAV : STAFF_NAV; const base = `/${role}`;
+  const nav = role === "admin"
+    ? ADMIN_NAV
+    : STAFF_NAV.filter(([label]) => {
+        if (me.permissions?.includes("*")) return true;
+        const permissionByLabel: Record<string, string> = {
+          Calendar: "calendar:read",
+          Spaces: "booking:read_scoped",
+          Clients: "client:read_scoped",
+          Events: "event:read_scoped",
+          Bookings: "booking:read_scoped",
+          "My Tasks": "task:read_own",
+          Notifications: "notification:read",
+        };
+        if (label === "Dashboard" || label === "Settings") return true;
+        const required = permissionByLabel[label];
+        return !required || me.permissions?.includes(required);
+      });
+  const base = `/${role}`;
   const unreadCount = unread.data?.meta?.total ?? unread.data?.unreadCount ?? 0;
   const active = (href: string) => (href === base ? path === base : path.startsWith(href));
   return (<div className="dashboard-shell min-h-screen lg:flex">

@@ -5,7 +5,7 @@ export function fmtDate(d?: string | null, opts: Intl.DateTimeFormatOptions = { 
 }
 export function fmtTime(d?: string | null) { if (!d) return "—"; const x = new Date(d); return isNaN(+x) ? "—" : x.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }); }
 export function fmtMoney(v: any, cur = "USD") {
-  const n = Number(v ?? 0); const sym: Record<string, string> = { USD: "$", PKR: "Rs ", GBP: "£" };
+  const n = Number(v ?? 0); const sym: Record<string, string> = { USD: "$", EUR: "€", GBP: "£" };
   return `${sym[cur] ?? cur + " "}${n.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
 }
 export const label = (s?: string | null) => (s ? s.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase()) : "—");

@@ -1,11 +1,17 @@
 import type { Metadata } from "next";
-import { Great_Vibes, Outfit } from "next/font/google";
+import { Great_Vibes, Outfit, Poppins } from "next/font/google";
 import "./globals.css";
 import SiteChrome from "@/components/SiteChrome";
 
 const outfit = Outfit({
   subsets: ["latin"],
   variable: "--font-outfit",
+});
+
+const poppins = Poppins({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-poppins",
 });
 
 const greatVibes = Great_Vibes({
@@ -21,7 +27,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${outfit.variable} ${greatVibes.variable}`}>
+    <html lang="en" className={`${poppins.variable} ${outfit.variable} ${greatVibes.variable}`}>
       <body>
         <SiteChrome>{children}</SiteChrome>
       </body>

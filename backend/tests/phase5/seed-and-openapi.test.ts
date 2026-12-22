@@ -9,32 +9,15 @@ const SEED_PATH = resolve(process.cwd(), "../supabase/seed.sql");
 const OPENAPI_PATH = resolve(process.cwd(), "../docs/openapi.json");
 
 describe("Phase 5: Realistic Seed Verification & OpenAPI 3.1 Contract Sync", () => {
-  it("validates supabase/seed.sql contains 50+ realistic idempotent domain records and sequence resets", () => {
+  it("validates the seed contains no dummy domain records", () => {
     const seedSql = readFileSync(SEED_PATH, "utf8");
 
-    expect(seedSql).toContain("STF-001");
-    expect(seedSql).toContain("STF-002");
-    expect(seedSql).toContain("STF-003");
-    expect(seedSql).toContain("STF-004");
-    expect(seedSql).toContain("STF-005");
-    expect(seedSql).toContain("daniyal@elegansevents.pk");
-    expect(seedSql).toContain("CL-1001");
-    expect(seedSql).toContain("ENQ-2026-419");
-    expect(seedSql).toContain("BK-2026-084");
-    expect(seedSql).toContain("EVT-2026-084");
-    expect(seedSql).toContain("VND-2026-014");
-    expect(seedSql).toContain("PAY-2041");
-    expect(seedSql).toContain("TSK-1042");
-    expect(seedSql).toContain("archived");
+    expect(seedSql).not.toContain("STF-001");
+    expect(seedSql).not.toContain("CL-1001");
+    expect(seedSql).not.toContain("PKR");
+    expect(seedSql).toContain("United States · Luxury Events");
+    expect(seedSql).toContain("America/New_York");
     expect(seedSql).toContain("ON CONFLICT");
-    expect(seedSql).toContain("SELECT setval(");
-
-    // Count distinct seeded code prefixes to guarantee 50+ domain entities.
-    const seededCodes =
-      seedSql.match(
-        /'(?:STF-\d+|CL-\d+|ENQ-2026-\d+|BK-2026-\d+|EVT-2026-\d+|VND-2026-\d+|PAY-\d+|TSK-\d+)'/g,
-      ) ?? [];
-    expect(new Set(seededCodes).size).toBeGreaterThanOrEqual(50);
   });
 
   it("ensures docs/openapi.json matches live createApp() routes without drift", async () => {

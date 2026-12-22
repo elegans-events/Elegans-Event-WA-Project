@@ -5,8 +5,8 @@ import { ArrowLeft, Loader2 } from "lucide-react";
 import { cx, initials, label } from "@/lib/utils";
 import { Row } from "@/lib/api";
 
-export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return <div className={cx("card", className)}>{children}</div>;
+export function Card({ children, className = "", title }: { children: ReactNode; className?: string; title?: string }) {
+  return <div className={cx("card", className)} title={title}>{children}</div>;
 }
 export function CardHeader({ title, sub, right }: { title: ReactNode; sub?: ReactNode; right?: ReactNode }) {
   return (<div className="flex items-start justify-between gap-3 border-b border-line px-5 py-4">
@@ -19,11 +19,12 @@ export function PageHeader({ title, sub, back, backHref, actions, badge }: { tit
       <div><div className="flex items-center gap-2"><h1 className="text-2xl font-semibold tracking-tight">{title}</h1>{badge}</div>{sub && <p className="mt-1 text-sm text-neutral-500">{sub}</p>}</div>
       {actions && <div className="flex items-center gap-2">{actions}</div>}</div></div>);
 }
-export function Stat({ title, value, sub, tone, icon }: { title: string; value: ReactNode; sub?: ReactNode; tone?: "rose" | "red" | "green"; icon?: ReactNode }) {
+export function Stat({ title, value, sub, tone, icon, detail }: { title: string; value: ReactNode; sub?: ReactNode; tone?: "rose" | "red" | "green"; icon?: ReactNode; detail?: string }) {
   const c = tone === "rose" ? "text-rose-deep" : tone === "red" ? "text-red-600" : tone === "green" ? "text-emerald-700" : "text-ink";
-  return (<Card className="p-5"><div className="flex items-start justify-between"><p className="text-xs text-neutral-500">{title}</p>
+  return (<Card className="group relative p-5" title={detail}><div className="flex items-start justify-between"><p className="text-xs text-neutral-500">{title}</p>
     {icon && <span className="grid h-8 w-8 place-items-center rounded-lg bg-rose-soft text-rose-deep">{icon}</span>}</div>
-    <p className={cx("mt-3 text-3xl font-semibold", c)}>{value}</p>{sub && <p className="mt-1 text-xs text-neutral-500">{sub}</p>}</Card>);
+    <p className={cx("mt-3 text-3xl font-semibold", c)}>{value}</p>{sub && <p className="mt-1 text-xs text-neutral-500">{sub}</p>}
+    {detail && <div role="tooltip" className="pointer-events-none absolute bottom-[calc(100%-4px)] left-4 z-20 w-[calc(100%-2rem)] translate-y-1 rounded-lg bg-ink px-3 py-2 text-xs leading-relaxed text-white opacity-0 shadow-lg transition group-hover:translate-y-0 group-hover:opacity-100 group-focus-within:opacity-100">{detail}</div>}</Card>);
 }
 const TONES: Record<string, string> = {
   confirmed: "bg-emerald-50 text-emerald-700 border-emerald-200", completed: "bg-emerald-50 text-emerald-700 border-emerald-200", active: "bg-emerald-50 text-emerald-700 border-emerald-200", read: "bg-sand text-neutral-600 border-line",

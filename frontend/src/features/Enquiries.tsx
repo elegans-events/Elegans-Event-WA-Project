@@ -39,7 +39,7 @@ function ConvertModal({ e, onClose, onDone }: { e: Row; onClose: () => void; onD
   return <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4"><Card className="w-full max-w-lg"><CardHeader title="Convert enquiry to booking" sub={e.enquiryCode} />
     <div className="grid gap-4 p-5 sm:grid-cols-2"><div className="sm:col-span-2"><Field label="Booking title"><input className="input" value={f.title} onChange={set("title")} /></Field></div>
       <Field label="Event date"><input type="date" className="input" value={f.eventDate} onChange={set("eventDate")} /></Field><Field label="Venue"><input className="input" value={f.venue} onChange={set("venue")} /></Field>
-      <Field label="Agreed amount"><input className="input" inputMode="decimal" value={f.agreedAmount} onChange={set("agreedAmount")} /></Field><Field label="Currency"><Select value={f.currency} onChange={(v) => setF({ ...f, currency: v })} options={["USD", "PKR", "GBP"].map((v) => ({ v, l: v }))} /></Field>
+      <Field label="Agreed amount"><input className="input" inputMode="decimal" value={f.agreedAmount} onChange={set("agreedAmount")} /></Field>
       <Field label="Estimated guests"><input className="input" inputMode="numeric" value={f.estimatedGuests} onChange={set("estimatedGuests")} /></Field></div>
     {err && <p className="px-5 text-xs text-red-600">{err}</p>}<div className="flex justify-end gap-3 border-t border-line p-5"><button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={busy} onClick={go}>{busy ? "Converting…" : "Create booking"}</button></div></Card></div>;
 }

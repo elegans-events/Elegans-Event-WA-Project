@@ -8,7 +8,7 @@ export type StaffAccountStatus =
   | "active"
   | "suspended"
   | "archived";
-export type CurrencyCode = "USD" | "PKR" | "GBP";
+export type CurrencyCode = "USD" | "EUR" | "GBP";
 export type BookingLifecycleStatus =
   | "new_enquiry"
   | "awaiting_response"

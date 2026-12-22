@@ -43,7 +43,7 @@ export function createSupabaseCalendarService(
           `;
 
           const timezone =
-            studioRow?.timezone ?? actor.studio.timezone ?? "Asia/Karachi";
+            studioRow?.timezone ?? actor.studio.timezone ?? "America/New_York";
           const win = getCalendarWindow(query.view, query.date, timezone);
 
           const [evSummary] = await tx<Array<{ events_this_month: number }>>`
@@ -257,7 +257,7 @@ export function createSupabaseCalendarService(
         });
       }
 
-      const timezone = studio?.timezone ?? actor.studio.timezone ?? "Asia/Karachi";
+      const timezone = studio?.timezone ?? actor.studio.timezone ?? "America/New_York";
       const win = getCalendarWindow(query.view, query.date, timezone);
 
       const clientNames = new Map(

@@ -16,9 +16,9 @@ VALUES (
   true,
   'Élégans Events',
   'v2.4',
-  'Karachi · Luxury Events',
+  'United States · Luxury Events',
   'USD',
-  'Asia/Karachi',
+  'America/New_York',
   'support@elegansevents.com',
   'concierge@elegansevents.com'
 )

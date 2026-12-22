@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import { usePathname } from "next/navigation";
 import Footer from "@/components/Footer";
 import Navbar from "@/components/Navbar";
+import RouteLoading from "@/components/RouteLoading";
 
 export default function SiteChrome({ children }: { children: React.ReactNode }) {
   return (
@@ -23,6 +24,7 @@ function PathAwareChrome({ children }: { children: React.ReactNode }) {
 
   return (
     <>
+      <RouteLoading />
       {showMarketingChrome && <Navbar />}
       <main>{children}</main>
       {showMarketingChrome && <Footer />}

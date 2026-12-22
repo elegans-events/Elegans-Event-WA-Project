@@ -12,10 +12,6 @@ import type { RequestMeta } from "../../../application/common/request-meta.js";
 import { requireAdminSupabase } from "../../../application/common/supabase-context.js";
 import type { AuthContext } from "../../../application/ports/auth.port.js";
 import { buildPaginationMeta, slicePage } from "../../../domain/shared/pagination.js";
-import {
-  escapeIlikePattern,
-  toIsoString,
-} from "../../../infrastructure/db/rls-query.js";
 import { createResendEmailSender } from "../../../infrastructure/email/resend.sender.js";
 import {
   generateInviteToken,
@@ -53,6 +49,34 @@ export function createSupabaseStaffService(deps: AppDependencies): StaffService 
   function buildInviteUrl(rawToken: string): string {
     const base = deps.env.FRONTEND_ORIGIN[0] ?? "http://localhost:3000";
     return `${base.replace(/\/$/, "")}/accept-invite?token=${encodeURIComponent(rawToken)}`;
+  }
+
+  async function applyStaffPermissions(
+    staffId: string,
+    permissionKeys: readonly string[] | undefined,
+    actorId: string,
+  ): Promise<void> {
+    if (!permissionKeys) return;
+    const admin = requireAdminSupabase(deps);
+    await admin.from("staff_permissions").delete().eq("staff_id", staffId);
+    if (permissionKeys.length === 0) return;
+
+    const { data: permissionRows, error: permissionError } = await admin
+      .from("permissions")
+      .select("id, key")
+      .in("key", [...permissionKeys]);
+    if (permissionError) throw permissionError;
+
+    if (permissionRows && permissionRows.length > 0) {
+      const { error: assignmentError } = await admin
+        .from("staff_permissions")
+        .insert(permissionRows.map((permission) => ({
+          staff_id: staffId,
+          permission_id: permission.id,
+          assigned_by: actorId,
+        })));
+      if (assignmentError) throw assignmentError;
+    }
   }
 
   async function loadAllMergedRecords(): Promise<StaffRecord[]> {
@@ -159,214 +183,6 @@ export function createSupabaseStaffService(deps: AppDependencies): StaffService 
 
   return {
     async listStaff(query) {
-      if (deps.dbConnection) {
-        const sql = deps.dbConnection.sql;
-        const offset = (query.page - 1) * query.pageSize;
-        const searchTrim = query.search?.trim() ?? "";
-
-        const mergedCte = sql`
-          WITH merged_staff AS (
-            SELECT
-              sp.id,
-              'staff_profile'::text AS record_type,
-              sp.staff_code,
-              sp.full_name,
-              sp.email,
-              sp.specialty_title,
-              sp.phone,
-              sp.avatar_url,
-              sp.role_tier::text AS role_tier,
-              sp.status::text AS status,
-              COALESCE(sa_cnt.cnt, 0)::int AS assigned_events_count,
-              sp.last_active_at,
-              sp.joined_at,
-              NULL::timestamptz AS invite_sent_at,
-              NULL::timestamptz AS invite_expires_at,
-              sp.updated_at,
-              0 AS sort_group
-            FROM public.staff_profiles sp
-            LEFT JOIN (
-              SELECT staff_id, COUNT(*)::int AS cnt
-              FROM public.staff_assignments
-              WHERE deleted_at IS NULL
-              GROUP BY staff_id
-            ) sa_cnt ON sa_cnt.staff_id = sp.id
-            WHERE sp.deleted_at IS NULL
-
-            UNION ALL
-
-            SELECT DISTINCT ON (LOWER(si.email))
-              si.id,
-              'pending_invite'::text AS record_type,
-              NULL::text AS staff_code,
-              si.full_name,
-              si.email,
-              si.specialty_title,
-              NULL::text AS phone,
-              NULL::text AS avatar_url,
-              si.role_tier::text AS role_tier,
-              'pending_invite'::text AS status,
-              0::int AS assigned_events_count,
-              NULL::timestamptz AS last_active_at,
-              si.created_at AS joined_at,
-              si.created_at AS invite_sent_at,
-              si.expires_at AS invite_expires_at,
-              si.created_at AS updated_at,
-              1 AS sort_group
-            FROM public.staff_invitations si
-            WHERE si.accepted_at IS NULL
-              AND si.revoked_at IS NULL
-              AND NOT EXISTS (
-                SELECT 1
-                FROM public.staff_profiles sp2
-                WHERE sp2.deleted_at IS NULL
-                  AND LOWER(sp2.email) = LOWER(si.email)
-              )
-            ORDER BY LOWER(si.email), si.created_at DESC
-          )
-        `;
-
-        const conditions = [sql`TRUE`];
-        if (query.roleTier !== "all") {
-          conditions.push(sql`role_tier = ${query.roleTier}`);
-        }
-        if (query.status !== "all") {
-          conditions.push(sql`status = ${query.status}`);
-        }
-        if (searchTrim.length > 0) {
-          const p = escapeIlikePattern(searchTrim);
-          conditions.push(sql`(
-            full_name ILIKE ${p} ESCAPE '\\'
-            OR email ILIKE ${p} ESCAPE '\\'
-            OR COALESCE(staff_code, '') ILIKE ${p} ESCAPE '\\'
-            OR specialty_title ILIKE ${p} ESCAPE '\\'
-          )`);
-        }
-
-        const whereClause = conditions.reduce(
-          (acc, cond) => sql`${acc} AND ${cond}`,
-        );
-
-        const kpiPromise = sql<
-          Array<{
-            total_team_members: number;
-            administrators: number;
-            event_coordinators: number;
-            active_accounts: number;
-            pending_invites: number;
-          }>
-        >`
-          ${mergedCte}
-          SELECT
-            COUNT(*) FILTER (WHERE status <> 'archived')::int AS total_team_members,
-            COUNT(*) FILTER (WHERE role_tier = 'admin' AND status <> 'archived')::int AS administrators,
-            COUNT(*) FILTER (WHERE role_tier = 'coordinator' AND status <> 'archived')::int AS event_coordinators,
-            COUNT(*) FILTER (WHERE status = 'active')::int AS active_accounts,
-            COUNT(*) FILTER (WHERE status = 'pending_invite')::int AS pending_invites
-          FROM merged_staff
-        `;
-
-        const countPromise = sql<Array<{ total: number }>>`
-          ${mergedCte}
-          SELECT COUNT(*)::int AS total
-          FROM merged_staff
-          WHERE ${whereClause}
-        `;
-
-        const rowsPromise = sql<
-          Array<{
-            id: string;
-            record_type: StaffRecord["recordType"];
-            staff_code: string | null;
-            full_name: string;
-            email: string;
-            specialty_title: string;
-            phone: string | null;
-            avatar_url: string | null;
-            role_tier: StaffRecord["roleTier"];
-            status: StaffRecord["status"];
-            assigned_events_count: number;
-            last_active_at: Date | string | null;
-            joined_at: Date | string;
-            invite_sent_at: Date | string | null;
-            invite_expires_at: Date | string | null;
-            updated_at: Date | string;
-          }>
-        >`
-          ${mergedCte}
-          SELECT
-            id,
-            record_type,
-            staff_code,
-            full_name,
-            email,
-            specialty_title,
-            phone,
-            avatar_url,
-            role_tier,
-            status,
-            assigned_events_count,
-            last_active_at,
-            joined_at,
-            invite_sent_at,
-            invite_expires_at,
-            updated_at
-          FROM merged_staff
-          WHERE ${whereClause}
-          ORDER BY
-            sort_group ASC,
-            CASE WHEN sort_group = 0 THEN joined_at END ASC,
-            CASE WHEN sort_group = 1 THEN joined_at END DESC
-          LIMIT ${query.pageSize}
-          OFFSET ${offset}
-        `;
-
-        const [[kpiRow], [countRow], rows] = await Promise.all([
-          kpiPromise,
-          countPromise,
-          rowsPromise,
-        ]);
-
-        return {
-          items: rows.map((r) => ({
-            id: r.id,
-            recordType: r.record_type,
-            staffCode: r.staff_code,
-            fullName: r.full_name,
-            email: r.email,
-            specialtyTitle: r.specialty_title,
-            phone: r.phone,
-            avatarUrl: r.avatar_url,
-            roleTier: r.role_tier,
-            status: r.status,
-            assignedEventsCount: r.assigned_events_count,
-            lastActiveAt: r.last_active_at
-              ? toIsoString(r.last_active_at)
-              : null,
-            joinedAt: toIsoString(r.joined_at),
-            inviteSentAt: r.invite_sent_at
-              ? toIsoString(r.invite_sent_at)
-              : null,
-            inviteExpiresAt: r.invite_expires_at
-              ? toIsoString(r.invite_expires_at)
-              : null,
-            updatedAt: toIsoString(r.updated_at),
-          })),
-          meta: buildPaginationMeta(
-            countRow?.total ?? 0,
-            query.page,
-            query.pageSize,
-          ),
-          kpis: {
-            totalTeamMembers: kpiRow?.total_team_members ?? 0,
-            administrators: kpiRow?.administrators ?? 0,
-            eventCoordinators: kpiRow?.event_coordinators ?? 0,
-            activeAccounts: kpiRow?.active_accounts ?? 0,
-            pendingInvites: kpiRow?.pending_invites ?? 0,
-          },
-        };
-      }
-
       const all = await loadAllMergedRecords();
 
       const kpis = {
@@ -576,6 +392,11 @@ export function createSupabaseStaffService(deps: AppDependencies): StaffService 
             { onConflict: "staff_id,role_id" },
           );
         }
+        await applyStaffPermissions(
+          userId,
+          input.permissions,
+          actor.userId,
+        );
 
         await recordAudit(admin, deps.logger, {
           actorId: actor.userId,
@@ -791,6 +612,9 @@ export function createSupabaseStaffService(deps: AppDependencies): StaffService 
             assigned_by: actor.userId,
           });
         }
+      }
+      if (input.permissions !== undefined) {
+        await applyStaffPermissions(id, input.permissions, actor.userId);
       }
 
       if (

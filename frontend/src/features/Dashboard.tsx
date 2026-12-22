@@ -21,12 +21,12 @@ export default function Dashboard({ base }: { base: "admin" | "staff" }) {
     <PageHeader title={`Welcome back, ${me?.fullName?.split(" ")[0] || ""}`} sub={admin ? "Here is what is happening across your business today." : "Here is an overview of your assigned tasks, upcoming events, and schedule updates today."} />
     <State loading={loading && !data} error={error} reload={reload}>{data && <div className="space-y-6">
       {admin ? <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        <Stat title="Total Clients" value={k.totalClients} icon={<Users size={15} />} />
-        <Stat title="Total Enquiries" value={k.totalEnquiries} sub="Open and awaiting reply" icon={<MessageSquare size={15} />} />
-        <Stat title="Upcoming Events" value={k.upcomingEvents} icon={<CalendarDays size={15} />} />
-        <Stat title="Confirmed Bookings" value={k.confirmedBookings} icon={<Bookmark size={15} />} />
-        <Stat title="Pending Payments" value={k.pendingPayments} tone="rose" sub="Bookings with a balance due" icon={<DollarSign size={15} />} />
-        <Stat title="Outstanding Balances" value={fmtMoney(k.outstandingBalances, cur)} tone="rose" icon={<DollarSign size={15} />} /></div>
+        <Stat title="Total Clients" value={k.totalClients} detail="All registered client profiles in the business." icon={<Users size={15} />} />
+        <Stat title="Total Enquiries" value={k.totalEnquiries} sub="Open and awaiting reply" detail="Event enquiries currently open and waiting for a response." icon={<MessageSquare size={15} />} />
+        <Stat title="Upcoming Events" value={k.upcomingEvents} detail="Confirmed events scheduled on future dates." icon={<CalendarDays size={15} />} />
+        <Stat title="Confirmed Bookings" value={k.confirmedBookings} detail="Bookings with confirmed contracts and active status." icon={<Bookmark size={15} />} />
+        <Stat title="Pending Payments" value={k.pendingPayments} tone="rose" sub="Bookings with a balance due" detail="Bookings that still have an unpaid balance." icon={<DollarSign size={15} />} />
+        <Stat title="Outstanding Balances" value={fmtMoney(k.outstandingBalances, cur)} tone="rose" detail="Total unpaid booking balance across the business." icon={<DollarSign size={15} />} /></div>
       : <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Stat title="Assigned Tasks" value={k.assignedTasksTotal} sub="Total tasks assigned to you" icon={<ClipboardList size={15} />} />
         <Stat title="Pending Tasks" value={k.pendingCount} sub="Awaiting kickoff" icon={<Clock size={15} />} />

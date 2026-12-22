@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { getSupabaseBrowserClient } from "@/lib/supabase";
+import { PasswordInput, PhoneInput } from "@/components/FormControls";
 
 type AuthMode = "login" | "signup" | "forgot" | "reset";
 
@@ -135,7 +136,15 @@ export default function AuthForm({ mode }: { mode: AuthMode }) {
       <h2 className="text-3xl font-medium tracking-tight">{heading.title}</h2>
       <p className="mt-2 max-w-sm text-sm leading-relaxed text-[#827a74]">{heading.description}</p>
 
-      <form className="mt-8 space-y-5" onSubmit={submit}>
+      <form
+        className="mt-8 space-y-5"
+        onSubmit={submit}
+        onFocusCapture={(event) => {
+          if (window.matchMedia("(max-width: 1024px)").matches) {
+            window.setTimeout(() => event.target.scrollIntoView({ block: "center", behavior: "smooth" }), 350);
+          }
+        }}
+      >
         {mode === "signup" && (
           <>
             <label className="block text-xs font-medium">
@@ -144,7 +153,7 @@ export default function AuthForm({ mode }: { mode: AuthMode }) {
             </label>
             <label className="block text-xs font-medium">
               Phone number <span className="font-normal text-[#9b928c]">(optional)</span>
-              <input autoComplete="tel" className={fieldClass} value={phone} onChange={(event) => setPhone(event.target.value)} />
+              <PhoneInput value={phone} onChange={setPhone} className={fieldClass} />
             </label>
           </>
         )}
@@ -157,13 +166,13 @@ export default function AuthForm({ mode }: { mode: AuthMode }) {
         {(mode === "login" || mode === "signup" || mode === "reset") && (
           <label className="block text-xs font-medium">
             {mode === "reset" ? "New password" : "Password"}
-            <input autoComplete={mode === "login" ? "current-password" : "new-password"} type="password" minLength={8} className={fieldClass} placeholder="At least 8 characters" value={password} onChange={(event) => setPassword(event.target.value)} required />
+            <PasswordInput autoComplete={mode === "login" ? "current-password" : "new-password"} className={`${fieldClass} mt-2`} placeholder="At least 8 characters" value={password} onChange={setPassword} required />
           </label>
         )}
         {(mode === "signup" || mode === "reset") && (
           <label className="block text-xs font-medium">
             Confirm password
-            <input autoComplete="new-password" type="password" minLength={8} className={fieldClass} placeholder="Re-enter your password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} required />
+            <PasswordInput autoComplete="new-password" className={`${fieldClass} mt-2`} placeholder="Re-enter your password" value={confirmPassword} onChange={setConfirmPassword} required />
           </label>
         )}
         {mode === "login" && (

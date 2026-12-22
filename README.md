@@ -162,7 +162,7 @@ Elegans-Event-WA-Project/
 
 The `frontend/` package delivers an editorial luxury experience built with **Next.js 16.5.1 (App Router)**, **React 19.3.1**, and **Tailwind CSS 4.3.3**:
 
-- **Design Tokens (`frontend/src/app/globals.css`)**: Deep obsidian-plum (`#17121f` / `#2a1d32`), warm alabaster cream (`#f4efe8`), and dusty champagne rose (`#d8a6a6` / `#edc9c5`), paired with **Outfit** (`--font-sans`) and **Great Vibes** (`--font-script`) via `next/font/google`.
+- **Design Tokens (`frontend/src/app/globals.css`)**: Deep obsidian-plum (`#17121f` / `#2a1d32`), warm alabaster cream (`#f4efe8`), and dusty champagne rose (`#d8a6a6` / `#edc9c5`), paired with **Poppins** (`--font-sans`) and **Outfit** as the fallback sans font, with **Great Vibes** (`--font-script`) for script accents via `next/font/google`.
 - **Editorial Silhouettes**: Arched photo frames (`.arch`), floating glass chips, animated category marquee, and high-resolution studio photography in `frontend/public/images/`.
 - **App Router Pages**:
   - `/` — Full studio showcase: hero, marquee, about split, 6-card services grid, weddings highlight, corporate split, special occasions trio, and bento gallery.

@@ -4,13 +4,13 @@ export const SITE = {
   phone: "+1 (555) 724-8190",
   phoneHref: "tel:+15557248190",
   email: "concierge@elegansevents.com",
-  location: "London & New York",
-  footerLocation: "Mayfair, London | Manhattan, NY",
+  location: "New York",
+  footerLocation: "Manhattan, New York",
   // Shown on the Contact Us page
-  contactPhone: "+44 (0) 20 7946 0821",
-  contactPhoneHref: "tel:+442079460821",
+  contactPhone: "+1 (212) 555-0184",
+  contactPhoneHref: "tel:+12125550184",
   contactEmail: "info@elegansevents.com",
-  contactAddress: "London, United Kingdom",
+  contactAddress: "Manhattan, New York",
   description:
     "Bespoke corporate events, weddings, and special occasions, planned with a client-first approach and a passion for perfection.",
 };

@@ -29,6 +29,7 @@ const BaseCreateStaffSchema = z.object({
     .default("Event Coordinator"),
   phone: z.string().trim().min(7).max(32).optional(),
   roleTier: SystemRoleTierSchema,
+  permissions: z.array(z.string()).optional(),
 });
 
 export const CreateStaffSetPasswordSchema = BaseCreateStaffSchema.extend({
@@ -67,6 +68,7 @@ export const UpdateStaffRequestSchema = OptimisticConcurrencySchema.extend({
   phone: z.string().trim().min(7).max(32).nullable().optional(),
   roleTier: SystemRoleTierSchema.optional(),
   status: z.enum(["active", "suspended", "archived"]).optional(),
+  permissions: z.array(z.string()).optional(),
 });
 export type UpdateStaffRequest = z.infer<typeof UpdateStaffRequestSchema>;
 
